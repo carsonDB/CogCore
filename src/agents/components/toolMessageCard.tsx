@@ -1,5 +1,5 @@
 import React from 'react'
-import { IoAlertCircleOutline, IoCheckmarkCircleOutline } from 'react-icons/io5'
+import { IoChevronDown, IoChevronForward } from 'react-icons/io5'
 import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle'
 
 export type ToolMessageCardStatus = 'running' | 'success' | 'failure' | 'default'
@@ -25,54 +25,76 @@ export const ToolMessageCard = React.forwardRef<HTMLDivElement, ToolMessageCardP
         className,
     } = props
 
-    const hasStatusIcon = status === 'running' || status === 'success' || status === 'failure'
-    const statusClass = status === 'failure' ? 'text-destructive' : status === 'running' ? 'text-sky-700' : 'text-emerald-700'
+    const canExpand = Boolean(details)
+    const [expanded, setExpanded] = React.useState(status === 'running')
     const marginLeftPx = Math.max(0, Math.floor(indentLevel)) * 8
     const lineText = subLabel ? `${label} / ${subLabel}` : label
     const runningTextStyle = status === 'running' ? getTextFlowStyle(lineText) : undefined
+    const dotClass = status === 'failure'
+        ? 'bg-destructive'
+        : status === 'running'
+            ? 'bg-sky-500'
+            : status === 'success'
+                ? 'bg-slate-400'
+                : 'bg-muted-foreground/50'
+
+    React.useEffect(() => {
+        if (status === 'running') setExpanded(true)
+        if (status !== 'running') setExpanded(false)
+    }, [status, lineText])
+
+    const row = (
+        <>
+            {canExpand ? (
+                <span className="mt-[1px] w-3 flex-shrink-0 text-muted-foreground" aria-hidden>
+                    {expanded ? <IoChevronDown size={12} /> : <IoChevronForward size={12} />}
+                </span>
+            ) : (
+                <span className="mt-[5px] flex w-3 flex-shrink-0 justify-center" aria-hidden>
+                    <span className={['inline-block h-1.5 w-1.5 rounded-full', dotClass].join(' ')} />
+                </span>
+            )}
+
+            <div className="min-w-0 flex-1 overflow-hidden">
+                <span
+                    className={[
+                        'inline-block max-w-full truncate whitespace-nowrap align-top text-[11px] leading-snug',
+                        status === 'running' ? 'font-medium text-transparent bg-clip-text' : status === 'failure' ? 'text-destructive' : 'text-slate-700',
+                    ].join(' ')}
+                    style={runningTextStyle}
+                >
+                    {lineText}
+                </span>
+            </div>
+
+            {rightSlot ? <div className="flex items-center gap-2 flex-shrink-0">{rightSlot}</div> : null}
+        </>
+    )
 
     return (
         <div
             ref={ref}
             className={[
-                'w-full min-w-0 max-w-full overflow-hidden border-l border-slate-300/80 py-1 pl-2 pr-1 text-slate-700',
+                'w-full min-w-0 max-w-full overflow-hidden py-1 pl-1 pr-1 text-slate-700',
                 className,
             ].filter(Boolean).join(' ')}
             style={marginLeftPx > 0 ? { marginLeft: `${marginLeftPx}px`, width: `calc(100% - ${marginLeftPx}px)` } : undefined}
         >
             {status === 'running' ? <style>{TEXT_FLOW_KEYFRAMES}</style> : null}
-            <div className="flex items-start gap-2">
-                {hasStatusIcon ? (
-                    <span
-                        className={[
-                            'inline-flex items-center flex-shrink-0 pt-[1px]',
-                            statusClass,
-                        ].join(' ')}
-                        aria-label={status === 'running' ? 'Running' : (status === 'failure' ? 'Failed' : 'Succeeded')}
-                    >
-                        {status === 'running'
-                            ? <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
-                            : (status === 'failure' ? <IoAlertCircleOutline size={16} /> : <IoCheckmarkCircleOutline size={16} />)
-                        }
-                    </span>
-                ) : null}
+            {canExpand ? (
+                <button
+                    type="button"
+                    className="flex w-full min-w-0 cursor-pointer items-start gap-2 bg-transparent p-0 text-left"
+                    onClick={() => setExpanded((current) => !current)}
+                    aria-expanded={expanded}
+                >
+                    {row}
+                </button>
+            ) : (
+                <div className="flex items-start gap-2">{row}</div>
+            )}
 
-                <div className="min-w-0 flex-1 overflow-hidden">
-                    <span
-                        className={[
-                            'inline-block max-w-full truncate whitespace-nowrap align-top text-[11px] leading-snug',
-                            status === 'running' ? 'font-medium text-transparent bg-clip-text' : '',
-                        ].join(' ')}
-                        style={runningTextStyle}
-                    >
-                        {lineText}
-                    </span>
-                </div>
-
-                {rightSlot ? <div className="flex items-center gap-2 flex-shrink-0">{rightSlot}</div> : null}
-            </div>
-
-            {details ? <div className="mt-1 min-w-0 max-w-full overflow-hidden">{details}</div> : null}
+            {details && expanded ? <div className="mt-1 min-w-0 max-w-full overflow-hidden">{details}</div> : null}
         </div>
     )
 })

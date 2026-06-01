@@ -140,6 +140,31 @@ function mergeRecallContext(context: string | undefined, recallNotes: string | u
 	return `${recallContext}\n\n${normalizedContext}`
 }
 
+function formatCurrentTimeContext(date = new Date()): string {
+	const pad = (value: number) => String(value).padStart(2, '0')
+	const year = date.getFullYear()
+	const month = pad(date.getMonth() + 1)
+	const day = pad(date.getDate())
+	const hours = pad(date.getHours())
+	const minutes = pad(date.getMinutes())
+	const seconds = pad(date.getSeconds())
+	const timezone = typeof Intl !== 'undefined'
+		? Intl.DateTimeFormat().resolvedOptions().timeZone
+		: ''
+	return `Current date and time: ${year}-${month}-${day} ${hours}:${minutes}:${seconds}${timezone ? ` (${timezone})` : ''}`
+}
+
+function mergeCurrentTimeContext(context: string | undefined): string {
+	const normalizedContext = typeof context === 'string' ? context.trim() : ''
+	const withoutPriorTime = normalizedContext
+		.split('\n')
+		.filter((line) => !/^Current date and time:/i.test(line.trim()))
+		.join('\n')
+		.trim()
+	const timeContext = formatCurrentTimeContext()
+	return withoutPriorTime ? `${timeContext}\n\n${withoutPriorTime}` : timeContext
+}
+
 export class ChatAgent extends AgentBase {
 	declare readonly backend: AgentBackend
 	#versionControl?: ChatAgentVersionControl<unknown>
@@ -474,7 +499,7 @@ export class ChatAgent extends AgentBase {
 		this.state.streamReasoningChars = 0
 		const historyBeforeTurn = [...this.messages]
 		const normalizedContext = this.normalizeInstructionContext(instruction, extra)
-		const mergedContext = mergeUserContextWithAttachedAssets(normalizedContext?.context, normalizedContext?.images)
+		const mergedContext = mergeCurrentTimeContext(mergeUserContextWithAttachedAssets(normalizedContext?.context, normalizedContext?.images))
 		const pendingMessage: UserMessage = {
 			role: 'user',
 			instruction,
@@ -525,7 +550,7 @@ export class ChatAgent extends AgentBase {
 			const msg: UserMessage = {
 				role: 'user',
 				instruction,
-				context: normalizedContext?.context,
+				context: mergeCurrentTimeContext(normalizedContext?.context),
 				status,
 				images: await this.prepareImagesForModel(normalizedContext?.images),
 				imageDetail: normalizedContext?.imageDetail,

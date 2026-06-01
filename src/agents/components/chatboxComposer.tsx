@@ -8,6 +8,7 @@ import {
     formatTotalCost,
     getComposerChatAgentSnapshotSignature,
     hasAnyStats,
+    ClickPopover,
     HoverTooltip,
     isAbortLikeError,
     readStoredChatDraft,
@@ -22,7 +23,7 @@ import { Card } from '../ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Textarea } from '../ui/textarea'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { IoAdd, IoArrowUp, IoClose, IoImageOutline, IoInformationCircleOutline, IoListOutline, IoStop, IoTrashOutline } from 'react-icons/io5'
+import { IoAdd, IoArrowUp, IoChevronDown, IoChevronForward, IoClose, IoImageOutline, IoInformationCircleOutline, IoStop, IoTrashOutline } from 'react-icons/io5'
 
 export type ChatComposerMenuItem = {
     key: string
@@ -72,6 +73,7 @@ function ChatComposerForm(props: {
     const textareaRef = useRef<HTMLTextAreaElement | null>(null)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const [isDragOver, setIsDragOver] = useState(false)
+    const [planExpanded, setPlanExpanded] = useState(false)
 
     useEffect(() => {
         if (!autoFocus) return
@@ -171,47 +173,42 @@ function ChatComposerForm(props: {
         <div className="relative w-full rounded-md border border-slate-300/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             {hasSteps ? (
                 <div className="absolute top-2 inset-x-0 z-10 px-2">
-                    <HoverTooltip
-                        widthPx={420}
-                        maxHeightVh={26}
-                        side="top"
-                        sideOffset={6}
-                        fullWidthTrigger
-                        trigger={
-                            <div className="stepBar relative h-6 w-full cursor-default rounded-full border border-sky-300/70 bg-sky-50 overflow-hidden px-3 flex items-center gap-2 text-sky-950 shadow-sm" aria-label={`Current step: ${currentStepTitle}`}>
-                                <div className="absolute inset-y-0 left-0 bg-sky-200/75" style={{ width: `${stepBarProgressPct}%` }} />
-                                <span className="relative z-10 flex-shrink-0 text-sky-700"><IoListOutline size={14} aria-hidden /></span>
-                                <div className="relative z-10 flex items-center w-full min-w-0 justify-between gap-2">
-                                    <div className="text-[10px] leading-none whitespace-nowrap overflow-hidden text-ellipsis min-w-0 flex-1">{currentStepTitle}</div>
-                                    <div className="text-[10px] leading-none whitespace-nowrap text-sky-700 flex-shrink-0">{resolvedCurrentStepIndex + 1}/{steps.length}</div>
-                                </div>
+                    <button
+                        type="button"
+                        className="stepBar relative flex h-6 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-full border border-sky-300/70 bg-sky-50 px-3 text-left text-sky-950 shadow-sm transition-colors hover:border-sky-400/80 hover:bg-sky-100/80"
+                        aria-label={planExpanded ? 'Collapse plan' : 'Expand plan'}
+                        aria-expanded={planExpanded}
+                        onClick={() => setPlanExpanded((current) => !current)}
+                    >
+                        <div className="absolute inset-y-0 left-0 bg-sky-200/75" style={{ width: `${stepBarProgressPct}%` }} />
+                        <div className="relative z-10 flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[10px] leading-none">{currentStepTitle}</div>
+                            <div className="flex flex-shrink-0 items-center gap-1 text-[10px] leading-none text-sky-700">
+                                <span>{resolvedCurrentStepIndex + 1}/{steps.length}</span>
+                                {planExpanded ? <IoChevronDown size={12} aria-hidden /> : <IoChevronForward size={12} aria-hidden />}
                             </div>
-                        }
-                        content={
-                            <div className="text-left text-xs leading-snug whitespace-pre-wrap">
-                                <div className="font-medium">Plan</div>
-                                {steps.map((s, i) => {
-                                    const isCurrent = i === resolvedCurrentStepIndex
-                                    const completed = !!s.completed
-                                    const prefix = completed ? 'x' : isCurrent ? '>' : '-'
-                                    return (
-                                        <div key={`${i}:${s.title}`} className={['flex items-start gap-1.5', isCurrent ? 'opacity-100' : 'opacity-80'].join(' ')}>
-                                            <span
-                                                className={[
-                                                    'mt-[1px] inline-flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-full border text-[9px] leading-none',
-                                                    completed ? 'border-primary/60 text-primary' : isCurrent ? 'border-primary/50 text-primary' : 'border-muted-foreground/50 text-muted-foreground',
-                                                ].join(' ')}
-                                                aria-hidden
-                                            >
-                                                {prefix}
-                                            </span>
-                                            <span className="min-w-0">{i + 1}. {s.title}</span>
-                                        </div>
-                                    )
-                                })}
-                            </div>
-                        }
-                    />
+                        </div>
+                    </button>
+                    {planExpanded ? (
+                        <div className="mt-1 max-h-24 overflow-auto rounded-md border border-sky-200/80 bg-white/95 px-2 py-1.5 text-left text-[10px] leading-snug text-slate-700 shadow-sm">
+                            {steps.map((s, i) => {
+                                const isCurrent = i === resolvedCurrentStepIndex
+                                const completed = !!s.completed
+                                return (
+                                    <div key={`${i}:${s.title}`} className={['flex items-start gap-1.5 py-0.5', isCurrent ? 'font-medium text-sky-800' : 'text-slate-600'].join(' ')}>
+                                        <span
+                                            className={[
+                                                'mt-[5px] inline-block h-1.5 w-1.5 flex-shrink-0 rounded-full',
+                                                completed ? 'bg-slate-400' : isCurrent ? 'bg-sky-600' : 'bg-slate-300',
+                                            ].join(' ')}
+                                            aria-hidden
+                                        />
+                                        <span className="min-w-0 truncate">{i + 1}. {s.title}</span>
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    ) : null}
                 </div>
             ) : null}
 
@@ -233,8 +230,8 @@ function ChatComposerForm(props: {
                     isDragOver ? 'border-primary/70 bg-primary/5' : '',
                 ].filter(Boolean).join(' ')}
                 style={{
-                    minHeight: hasSteps ? 72 : Math.max(44, Math.min(72, 18 * Math.max(1, rows) + 12)),
-                    padding: hasSteps ? '42px 12px 8px' : '8px 12px',
+                    minHeight: hasSteps ? (planExpanded ? 150 : 72) : Math.max(44, Math.min(72, 18 * Math.max(1, rows) + 12)),
+                    padding: hasSteps ? (planExpanded ? '124px 12px 8px' : '42px 12px 8px') : '8px 12px',
                     border: 0,
                     background: 'transparent',
                     resize: 'none',
@@ -302,7 +299,7 @@ function ChatComposerForm(props: {
 
                 <div className="flex min-w-0 flex-1 items-center justify-end px-1">
                     {hasAnyStats(stats) ? (
-                        <HoverTooltip
+                        <ClickPopover
                             widthPx={260}
                             maxHeightVh={26}
                             side="top"

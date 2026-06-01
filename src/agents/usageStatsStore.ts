@@ -14,7 +14,7 @@ export type UsageStatsEntry = LLMStats & {
 	executionTimeMs?: number
 } & UsageStatsMetadata
 
-const DB_NAME = 'moboard-agent-usage'
+const DB_NAME = 'cog-core-agent-usage'
 const DB_VERSION = 1
 const STORE_NAME = 'llmUsageStats'
 const MAX_ENTRIES_PER_NAMESPACE = 240

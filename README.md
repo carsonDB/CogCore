@@ -123,3 +123,7 @@ CogCore expects the host application to provide the API payload, permission boun
 Worker agents can validate their work before returning it. `CodeAgent` uses preflight and test verification, while other worker roles can use return callbacks as a review gate: accepted results continue, rejected results are sent back to the worker for repair.
 
 When a return is accepted as successful, CogCore can asynchronously distill the run into short skill tips. Those learned tips are recalled on similar future tasks, helping the next run reach a verified result faster without bypassing the host app's validation or review process.
+
+## License
+
+MIT

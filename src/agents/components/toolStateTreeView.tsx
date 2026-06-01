@@ -1,25 +1,18 @@
 import React from 'react'
 import type { ToolStateTreeNode } from '../chatTypes'
-import { IoAlertCircleOutline, IoCheckmarkCircleOutline } from 'react-icons/io5'
+import { IoChevronDown, IoChevronForward } from 'react-icons/io5'
 import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle'
 
-function TreeStatusIcon(props: { status?: ToolStateTreeNode['status'] }) {
+function TreeDot(props: { status?: ToolStateTreeNode['status']; className?: string }) {
     const { status } = props
-    if (status !== 'running' && status !== 'success' && status !== 'failure') return null
+    const color = status === 'failure'
+        ? 'bg-destructive'
+        : status === 'running'
+            ? 'bg-sky-500'
+            : 'bg-muted-foreground/55'
 
     return (
-        <span
-            className={[
-                'inline-flex items-center flex-shrink-0 pt-[1px]',
-                status === 'failure' ? 'text-destructive' : 'text-primary',
-            ].join(' ')}
-            aria-label={status === 'running' ? 'Subagent running' : (status === 'failure' ? 'Subagent failed' : 'Subagent succeeded')}
-        >
-            {status === 'running'
-                ? <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-                : (status === 'failure' ? <IoAlertCircleOutline size={14} /> : <IoCheckmarkCircleOutline size={14} />)
-            }
-        </span>
+        <span className={['inline-block h-1.5 w-1.5 flex-shrink-0 rounded-full', color, props.className].filter(Boolean).join(' ')} aria-hidden />
     )
 }
 
@@ -38,27 +31,28 @@ function TreeNodeRow(props: {
     const inlineText = label && message ? `${label}: ${message}` : (label || message)
     const history = getNodeMessages(node, inlineText)
     const children = Array.isArray(node?.children) ? node.children : []
-    const canExpand = history.length > 1
+    const canExpand = history.length > 1 || children.length > 0
 
     return (
         <div className="space-y-1">
-            <div className="flex items-start gap-1.5 text-xs leading-snug min-w-0" style={{ paddingLeft: `${depth * indentPx}px` }}>
-                <span className="mt-[6px] inline-block h-1.5 w-1.5 flex-shrink-0 rounded-full bg-muted-foreground/60" aria-hidden />
-                <TreeStatusIcon status={node?.status} />
-                <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-start gap-1 bg-transparent p-0 text-left text-xs leading-snug"
-                    onClick={() => canExpand && setExpanded((current) => !current)}
-                    aria-expanded={canExpand ? expanded : undefined}
-                >
-                    {canExpand ? (
-                        <span className="mt-[1px] w-3 flex-shrink-0 text-center text-[10px] text-muted-foreground" aria-hidden>
-                            {expanded ? '-' : '+'}
-                        </span>
-                    ) : null}
-                    <span className="min-w-0 flex-1 truncate whitespace-nowrap">{inlineText}</span>
-                </button>
-            </div>
+            <button
+                type="button"
+                className={['flex min-w-0 items-start gap-1.5 bg-transparent p-0 text-left text-xs leading-snug', canExpand ? 'cursor-pointer' : 'cursor-default'].join(' ')}
+                style={{ paddingLeft: `${depth * indentPx}px` }}
+                onClick={() => canExpand && setExpanded((current) => !current)}
+                aria-expanded={canExpand ? expanded : undefined}
+            >
+                {canExpand ? (
+                    <span className="mt-[1px] w-3 flex-shrink-0 text-center text-[10px] text-muted-foreground" aria-hidden>
+                        {expanded ? <IoChevronDown size={12} /> : <IoChevronForward size={12} />}
+                    </span>
+                ) : (
+                    <span className="mt-[6px] flex w-3 flex-shrink-0 justify-center" aria-hidden>
+                        <TreeDot status={node?.status} />
+                    </span>
+                )}
+                <span className="min-w-0 flex-1 truncate whitespace-nowrap">{inlineText}</span>
+            </button>
             {expanded && history.length > 1 ? (
                 <div className="space-y-1 text-xs leading-snug text-muted-foreground" style={{ paddingLeft: `${(depth + 1) * indentPx}px` }}>
                     {history.map((entry, index) => (
@@ -68,7 +62,7 @@ function TreeNodeRow(props: {
                     ))}
                 </div>
             ) : null}
-            {children.length > 0 ? (
+            {expanded && children.length > 0 ? (
                 <div className="space-y-1">
                     {children.map((child, index) => (
                         <TreeNodeRow
@@ -91,7 +85,7 @@ function CompactTreeNodeRow(props: {
     depth?: number
     isLast?: boolean
 }) {
-    const { node, path, activePath, depth = 0, isLast = true } = props
+    const { node, path, activePath, depth = 0 } = props
     const [expanded, setExpanded] = React.useState(false)
     const label = String(node?.label ?? '').trim()
     const message = String(node?.message ?? '').trim()
@@ -107,30 +101,27 @@ function CompactTreeNodeRow(props: {
     if (!displayMessage) return null
 
     const flowStyle = isActiveRunningRow ? getTextFlowStyle(`${label ? `${label}: ` : ''}${displayMessage}`) : undefined
-    const canExpand = history.length > 1
+    const canExpand = history.length > 1 || children.length > 0
+    const rowExpanded = canExpand && (expanded || (node.status === 'running' && children.length > 0))
 
     return (
         <div className="relative min-w-0 max-w-full pl-3">
-            <span
-                className={[
-                    'pointer-events-none absolute left-[3px] top-0 border-l border-slate-300/90',
-                    isLast ? 'h-[11px]' : 'bottom-0',
-                ].join(' ')}
-                aria-hidden
-            />
-            <span className="pointer-events-none absolute left-[3px] top-[11px] h-px w-2 border-t border-slate-300/90" aria-hidden />
             <button
                 type="button"
                 data-chatbox-subagent-row="true"
-                className="flex min-w-0 max-w-full cursor-default items-start gap-1 overflow-hidden bg-transparent p-0 py-[1px] text-left text-[11px] leading-snug"
+                className={['flex min-w-0 max-w-full items-start gap-1 overflow-hidden rounded-sm bg-transparent p-0 py-[1px] text-left text-[11px] leading-snug', canExpand ? 'cursor-pointer hover:bg-slate-100/70' : 'cursor-default'].join(' ')}
                 onClick={() => canExpand && setExpanded((current) => !current)}
                 aria-expanded={canExpand ? expanded : undefined}
             >
                 {canExpand ? (
-                    <span className="mt-[1px] w-3 flex-shrink-0 text-center text-[10px] text-muted-foreground" aria-hidden>
-                        {expanded ? '-' : '+'}
+                    <span className="mt-[1px] w-3 flex-shrink-0 text-muted-foreground" aria-hidden>
+                        {rowExpanded ? <IoChevronDown size={12} /> : <IoChevronForward size={12} />}
                     </span>
-                ) : null}
+                ) : (
+                    <span className="mt-[5px] flex w-3 flex-shrink-0 justify-center" aria-hidden>
+                        <TreeDot status={node?.status} />
+                    </span>
+                )}
                 <div className="min-w-0 flex-1 overflow-hidden">
                     <span
                         className={[
@@ -156,16 +147,17 @@ function CompactTreeNodeRow(props: {
                     </span>
                 ) : null}
             </button>
-            {expanded && history.length > 1 ? (
+            {rowExpanded && history.length > 1 ? (
                 <div className="ml-4 space-y-1 py-1 text-[11px] leading-snug text-muted-foreground">
                     {history.map((entry, index) => (
-                        <div key={`${path}:message:${index}:${entry}`} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                        <div key={`${path}:message:${index}:${entry}`} className="flex items-start gap-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                            <TreeDot className="mt-[5px]" />
                             {entry}
                         </div>
                     ))}
                 </div>
             ) : null}
-            {children.length > 0 ? (
+            {rowExpanded && children.length > 0 ? (
                 <div className="ml-1">
                     {children.map((child, index) => (
                         <CompactTreeNodeRow

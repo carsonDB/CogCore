@@ -3,6 +3,7 @@ import { normalizeChatMarkdown } from '../chatMarkdown'
 import { getToolAIErrorText, type ChatMessage, type RunningTool, type ToolMessage, type ToolStateTreeNode, type ToolWrittenOperation } from '../chatTypes'
 import { ToolMessageCard } from './toolMessageCard'
 import { ToolStateTreeView } from './toolStateTreeView'
+import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle'
 import {
     CHAT_MESSAGE_PAGE_SIZE,
     type PendingUserMessage,
@@ -54,6 +55,7 @@ function RunningToolBubble(props: {
         toolStateTree,
         subAgentTree,
     } = props
+    const hasDetails = (showToolState && toolStateTree.length > 0) || subAgentTree.length > 0
 
     const card = (
         <ToolMessageCard
@@ -61,12 +63,12 @@ function RunningToolBubble(props: {
             status="running"
             subLabel={showToolState ? toolStateInlineText : undefined}
             className="max-w-[98%] min-w-0"
-            details={
+            details={hasDetails ? (
                 <>
                     {showToolState && toolStateTree.length > 0 && <ToolStateTreeView nodes={toolStateTree} />}
                     {subAgentTree.length > 0 && <SubAgentTreePanel nodes={subAgentTree} />}
                 </>
-            }
+            ) : undefined}
         />
     )
 
@@ -535,9 +537,30 @@ function ChatMessages(props: {
         return -1
     }, [latestUserMessageIndex, messages, visibleStartIndex])
 
+    const latestTurnToolMessageCount = useMemo(() => {
+        let count = 0
+        for (let i = Math.max(0, latestUserMessageIndex + 1); i < messages.length; i += 1) {
+            if (messages[i]?.role === 'tool') count += 1
+        }
+        return count
+    }, [latestUserMessageIndex, messages])
+
+    const firstVisibleLatestTurnToolMessageIndex = useMemo(() => {
+        for (let i = Math.max(visibleStartIndex, latestUserMessageIndex + 1); i < messages.length; i += 1) {
+            if (messages[i]?.role === 'tool') return i
+        }
+        return -1
+    }, [latestUserMessageIndex, messages, visibleStartIndex])
+
     useEffect(() => {
         setShowPreviousToolMessages(false)
     }, [latestUserMessageIndex])
+
+    const [showLatestMessageTree, setShowLatestMessageTree] = useState(false)
+
+    useEffect(() => {
+        setShowLatestMessageTree(false)
+    }, [latestUserMessageIndex, status])
 
     const localScrollRef = useRef<HTMLDivElement | null>(null)
 
@@ -580,6 +603,28 @@ function ChatMessages(props: {
         }
         return map
     }, [messages])
+
+    const latestTurnMessageTree = useMemo<ToolStateTreeNode[]>(() => {
+        const nodes: ToolStateTreeNode[] = []
+        for (let i = Math.max(0, latestUserMessageIndex + 1); i < messages.length; i += 1) {
+            const message = messages[i]
+            if (message?.role !== 'tool') continue
+            const callId = String(message.toolCallId ?? '').trim()
+            const toolName = callId ? toolNameByCallId.get(callId) : undefined
+            const label = toolName ? formatToolLabel(toolName) : 'Tool'
+            const text = String(message.forUser ?? '').trim()
+            const children = callId ? agent.getSubAgentTree(callId) : []
+            nodes.push({
+                label,
+                message: text || label,
+                status: getToolAIErrorText(message.forAI) ? 'failure' : 'success',
+                messages: text ? [text] : undefined,
+                messageCount: text ? 1 : 0,
+                children: children.length > 0 ? children : undefined,
+            })
+        }
+        return nodes
+    }, [agent, latestUserMessageIndex, messages, toolNameByCallId])
 
     const getMessageKey = (m: ChatMessage, i: number) => {
         if (m.role === 'tool' && m.toolCallId) return `tool:${m.toolCallId}:${i}`
@@ -785,6 +830,29 @@ function ChatMessages(props: {
                     if (m.role === 'assistant') {
                         return <AssistantMessageBubble key={key} message={m} />
                     }
+                    if (status === 'idle' && latestTurnToolMessageCount > 0) {
+                        if (messageIndex !== firstVisibleLatestTurnToolMessageIndex) return null
+                        return (
+                            <div key="latest-message-tree-toggle" className="my-2 flex w-full min-w-0 justify-start">
+                                <div className="w-full max-w-[98%] min-w-0">
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 px-2 text-[10px] text-muted-foreground"
+                                        aria-expanded={showLatestMessageTree}
+                                        onClick={() => setShowLatestMessageTree((current) => !current)}
+                                    >
+                                        <span className="mr-1 inline-flex">{showLatestMessageTree ? <IoChevronDown size={12} aria-hidden /> : <IoChevronForward size={12} aria-hidden />}</span>
+                                        {showLatestMessageTree ? 'Hide' : 'Show'} message tree ({latestTurnToolMessageCount})
+                                    </Button>
+                                    {showLatestMessageTree ? (
+                                        <ToolStateTreeView nodes={latestTurnMessageTree} className="mt-1 min-w-0 max-w-full" variant="flat" />
+                                    ) : null}
+                                </div>
+                            </div>
+                        )
+                    }
                     const toolName = m.toolCallId ? toolNameByCallId.get(m.toolCallId) : undefined
                     const subAgentTree = m.toolCallId ? agent.getSubAgentTree(m.toolCallId) : []
                     return (
@@ -850,14 +918,15 @@ function ChatMessages(props: {
 
                 {status !== 'idle' && !isStreaming && (runningTools?.length ?? 0) === 0 && !toolCallingApproval && !toolStateInlineText && toolStateTree.length === 0 && (
                     <div className="flex items-center justify-center gap-1.5 p-1.5">
-                        <span aria-label="Loading" className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-                        <span className="text-xs opacity-70">Loading...</span>
+                        <style>{TEXT_FLOW_KEYFRAMES}</style>
+                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden />
+                        <span className="text-xs font-medium text-transparent bg-clip-text" style={getTextFlowStyle('Loading...')}>Loading...</span>
                     </div>
                 )}
 
                 {!!isStreaming && streamReasoningChars > 0 && (
                     <div className="my-3 flex w-full justify-start">
-                        <div className="w-fit max-w-[92%] border-l border-slate-300/80 py-1 pl-2 pr-1 text-xs text-muted-foreground">
+                        <div className="w-fit max-w-[92%] py-1 pl-1 pr-1 text-xs text-muted-foreground">
                             Thinking...({streamReasoningChars})
                         </div>
                     </div>

@@ -20,7 +20,7 @@ export type AgentSkillDraft = Omit<AgentSkillItem, 'id' | 'createdAt' | 'updated
 
 type NormalizedAgentSkillDraft = AgentSkillDraft
 
-const STORAGE_KEY = 'moboard-agent-skills:v1'
+const STORAGE_KEY = 'cog-core-agent-skills:v1'
 const MAX_SKILL_ITEMS = 400
 
 let memoryItems: AgentSkillItem[] = []

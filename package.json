@@ -2,6 +2,19 @@
   "name": "cog-core",
   "version": "0.1.0",
   "description": "API-native TypeScript runtime for building agent workflows around host application APIs.",
+  "license": "MIT",
+  "author": {
+    "name": "Carson Wu",
+    "email": "carsonrundb@gmail.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carsonDB/CogCore.git"
+  },
+  "bugs": {
+    "url": "https://github.com/carsonDB/CogCore/issues"
+  },
+  "homepage": "https://github.com/carsonDB/CogCore#readme",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -14,7 +27,9 @@
   "files": [
     "bin",
     "dist",
+    "!dist/internal",
     "docs",
+    "LICENSE",
     "README.md"
   ],
   "keywords": [
@@ -58,6 +73,26 @@
       "types": "./dist/agents/apiSpecRegistry.d.ts",
       "import": "./dist/agents/apiSpecRegistry.js"
     },
+    "./agentSkillStore": {
+      "source": "./src/agents/agentSkillStore.ts",
+      "types": "./dist/agents/agentSkillStore.d.ts",
+      "import": "./dist/agents/agentSkillStore.js"
+    },
+    "./apiGraphMerge": {
+      "source": "./src/agents/apiGraphMerge.ts",
+      "types": "./dist/agents/apiGraphMerge.d.ts",
+      "import": "./dist/agents/apiGraphMerge.js"
+    },
+    "./apiGraphNodeSize": {
+      "source": "./src/agents/apiGraphNodeSize.ts",
+      "types": "./dist/agents/apiGraphNodeSize.d.ts",
+      "import": "./dist/agents/apiGraphNodeSize.js"
+    },
+    "./buildApiGraph": {
+      "source": "./src/agents/build_API_graph.mts",
+      "types": "./dist/agents/build_API_graph.d.mts",
+      "import": "./dist/agents/build_API_graph.mjs"
+    },
     "./chatAgent": {
       "source": "./src/agents/chatAgent.ts",
       "types": "./dist/agents/chatAgent.d.ts",
@@ -93,6 +128,11 @@
       "types": "./dist/agents/defaultTools.d.ts",
       "import": "./dist/agents/defaultTools.js"
     },
+    "./distillAgent": {
+      "source": "./src/agents/distillAgent.ts",
+      "types": "./dist/agents/distillAgent.d.ts",
+      "import": "./dist/agents/distillAgent.js"
+    },
     "./llm": {
       "source": "./src/agents/llm.ts",
       "types": "./dist/agents/llm.d.ts",
@@ -123,6 +163,16 @@
       "types": "./dist/agents/retrieval.d.ts",
       "import": "./dist/agents/retrieval.js"
     },
+    "./runtimeSchemaUtils": {
+      "source": "./src/agents/runtimeSchemaUtils.ts",
+      "types": "./dist/agents/runtimeSchemaUtils.d.ts",
+      "import": "./dist/agents/runtimeSchemaUtils.js"
+    },
+    "./tokenUtils": {
+      "source": "./src/agents/tokenUtils.ts",
+      "types": "./dist/agents/tokenUtils.d.ts",
+      "import": "./dist/agents/tokenUtils.js"
+    },
     "./usageStatsStore": {
       "source": "./src/agents/usageStatsStore.ts",
       "types": "./dist/agents/usageStatsStore.d.ts",
@@ -142,6 +192,11 @@
       "source": "./src/sandbox/index.ts",
       "types": "./dist/sandbox/index.d.ts",
       "import": "./dist/sandbox/index.js"
+    },
+    "./sandboxWorker": {
+      "source": "./src/sandbox/sandbox.worker.ts",
+      "types": "./dist/sandbox/sandbox.worker.d.ts",
+      "import": "./dist/sandbox/sandbox.worker.js"
     },
     "./validation": {
       "source": "./src/validation/index.ts",
