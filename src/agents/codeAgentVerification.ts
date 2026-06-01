@@ -1,7 +1,7 @@
 import type {
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerExecutionErrorDetails,
-} from '../../../shared/sandbox/sandboxTypes'
+} from '../sandbox/sandboxTypes'
 
 export type CodeAgentVerificationStage = 'preflight' | 'test'
 

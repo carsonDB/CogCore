@@ -11,7 +11,6 @@ import { normalizeChatMarkdown } from './chatMarkdown'
 import type { ChatMessage, ChatStatus, PlanStep, ToolWrittenItem, UserMessage } from './chatTypes'
 import { registerPlanningTools } from './defaultTools'
 import { buildRecallAgentInstruction, getPriorHistoryMessages, RecallAgent, registerRecallTool } from './recallAgent'
-import { logger } from '../../../shared/shared-utils'
 
 export type { ImageNaturalSize }
 export { AgentBackend as ChatAgentBackend }
@@ -253,7 +252,7 @@ export class ChatAgent extends AgentBase {
 			}
 		} catch (error) {
 			this.setToolState(undefined)
-			logger.warn('Failed to prepare recall context before sending user message', { error })
+			if (this.debugEnabled) console.warn('Failed to prepare recall context before sending user message', { error })
 			return context
 		}
 	}
@@ -339,7 +338,7 @@ export class ChatAgent extends AgentBase {
 		}
 
 		if (getIncompletePlanState(this.state.planSteps)) {
-			logger.warn('ChatAgent stopped with unfinished plan steps after reminder limit.', {
+			if (this.debugEnabled) console.warn('ChatAgent stopped with unfinished plan steps after reminder limit.', {
 				reminderCount,
 				planSteps: this.state.planSteps,
 				currentPlanStep: this.state.currentPlanStep,
@@ -492,7 +491,7 @@ export class ChatAgent extends AgentBase {
 				const snapshot = await Promise.resolve(this.#versionControl.getSnapshot())
 				this.#versionSnapshotsByTurnId.set(turnId, snapshot)
 			} catch (error) {
-				logger.warn('Failed to capture version snapshot before user message', { error })
+				if (this.debugEnabled) console.warn('Failed to capture version snapshot before user message', { error })
 			}
 		}
 

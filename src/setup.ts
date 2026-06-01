@@ -27,30 +27,47 @@ import {
 	registerApiSpecLoader,
 	type ApiSpecLoader,
 } from './agents/apiSpecRegistry'
+import {
+	clearConfiguredMedia,
+	configureMedia,
+	getConfiguredMedia,
+	type CogCoreMediaConfig,
+} from './agents/mediaConfig'
+import {
+	clearConfiguredEmbedding,
+	configureEmbedding,
+	getConfiguredEmbedding,
+	type CogCoreEmbeddingConfig,
+} from './agents/embeddingConfig'
 
 export type CogCoreRoleLLMInput = MODEL_NAME | (AgentRoleModelInput & {
-	transport?: LLMTransportConfig
-	baseUrl?: string
-	apiKey?: string
+	transport?: CogCoreLLMTransportInput
 })
+
+export type CogCoreLLMTransportInput = LLMTransportConfig & {
+	apiKey?: string
+}
 
 export type CogCoreLLMConfig = {
 	provider?: Provider
-	baseUrl?: string
-	apiKey?: string
+	transport?: CogCoreLLMTransportInput
 	roles: Record<AgentModelRole, CogCoreRoleLLMInput>
-	transports?: Partial<Record<AgentModelRole, LLMTransportConfig>>
+	transports?: Partial<Record<AgentModelRole, CogCoreLLMTransportInput>>
 }
 
 export type CogCoreRuntimeConfig = {
 	llm: CogCoreLLMConfig
 	apiSpecs?: Record<string, ApiSpecLoader | undefined>
+	media?: CogCoreMediaConfig
+	embedding?: CogCoreEmbeddingConfig
 }
 
 export type CogCoreRuntimeSnapshot = {
 	models: AgentRoleModelConfigMap
 	transports: Partial<Record<AgentModelRole, LLMTransportConfig>>
 	provider: Provider
+	media?: CogCoreMediaConfig
+	embedding?: CogCoreEmbeddingConfig
 }
 
 export class CogCoreRuntime {
@@ -63,11 +80,15 @@ export class CogCoreRuntime {
 		const models = configureAgentRoleModels(modelsInput, { fallbackProvider: provider.id })
 		const transports = resolveRoleTransports(config.llm, modelsInput, provider.id)
 		if (config.apiSpecs) configureApiSpecLoaders(config.apiSpecs)
+		const media = configureMedia(config.media)
+		const embedding = configureEmbedding(config.embedding)
 
 		return {
 			models,
 			transports,
 			provider,
+			media,
+			embedding,
 		}
 	}
 
@@ -76,6 +97,8 @@ export class CogCoreRuntime {
 		clearConfiguredAgentRoleTransports()
 		resetDefaultProvider()
 		clearApiSpecLoaders()
+		clearConfiguredMedia()
+		clearConfiguredEmbedding()
 	}
 
 	get snapshot(): CogCoreRuntimeSnapshot {
@@ -83,6 +106,8 @@ export class CogCoreRuntime {
 			models: getConfiguredAgentRoleModels(),
 			transports: getConfiguredAgentRoleTransports(),
 			provider: getDefaultProvider(),
+			media: getConfiguredMedia(),
+			embedding: getConfiguredEmbedding(),
 		}
 	}
 
@@ -138,25 +163,54 @@ function resolveRoleTransports(
 	for (const role of ['chat', 'execute', 'text'] as const) {
 		const roleConfig = llm.roles[role]
 		const roleObject = isRoleObject(roleConfig) ? roleConfig : undefined
-		const explicitTransport = roleObject?.transport ?? llm.transports?.[role]
-		if (explicitTransport) {
-			transports[role] = explicitTransport
+		const roleTransport = roleObject?.transport ?? llm.transports?.[role]
+		const transport = mergeTransportInputs(llm.transport, roleTransport)
+		if (!transport) {
 			continue
 		}
 
-		const baseUrl = roleObject?.baseUrl ?? llm.baseUrl
-		const apiKey = roleObject?.apiKey ?? llm.apiKey
-		if (baseUrl && apiKey) {
-			transports[role] = buildAgentRoleTransport({
+		if (isCompleteTransport(transport)) {
+			const { apiKey: _apiKey, ...completeTransport } = transport
+			transports[role] = completeTransport
+			continue
+		}
+
+		const { apiKey: transportApiKey, ...transportConfig } = transport
+		const baseUrl = String(transportConfig.baseUrl ?? '').trim()
+		if (!baseUrl) continue
+		const apiKey = String(transportApiKey ?? '').trim()
+		transports[role] = {
+			...transportConfig,
+			...buildAgentRoleTransport({
 				baseUrl,
-				apiKey,
+				apiKey: apiKey || undefined,
 				role,
 				modelConfigs: models,
 				fallbackProvider,
-			})
+			}),
 		}
 	}
 	return configureAgentRoleTransports(transports)
+}
+
+function mergeTransportInputs(
+	base: CogCoreLLMTransportInput | undefined,
+	override: CogCoreLLMTransportInput | undefined,
+): CogCoreLLMTransportInput | undefined {
+	if (!base) return override
+	if (!override) return base
+	return {
+		...base,
+		...override,
+		metadata: {
+			...base.metadata,
+			...override.metadata,
+		},
+	}
+}
+
+function isCompleteTransport(transport: CogCoreLLMTransportInput): boolean {
+	return Boolean(transport.llms?.length)
 }
 
 export const cogCore = new CogCoreRuntime()

@@ -33,7 +33,6 @@ import type {
 import { registerDefaultTools } from './defaultTools'
 import { SubAgents } from './subAgents'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
-import { logger } from '../../../shared/shared-utils'
 
 export type ImageNaturalSize = { width: number; height: number }
 
@@ -352,7 +351,7 @@ export class AgentAssetStore {
 		} catch (err: any) {
 			const name = String(err?.name ?? '')
 			if (name === 'NotFoundError') return false
-			logger.warn('Failed to check if asset exists in OPFS:', s)
+			console.warn('Failed to check if asset exists in OPFS:', s)
 			return false
 		}
 	}
@@ -695,7 +694,7 @@ function assertJsonSerializableToolPayload(p: ToolPayload, meta: { toolName: str
 	try {
 		JSON.stringify(p)
 	} catch (err) {
-		logger.error('Tool returned a non-JSON-serializable payload. Fix the tool to only return JSON-safe values.', {
+	console.error('Tool returned a non-JSON-serializable payload. Fix the tool to only return JSON-safe values.', {
 			toolName: meta.toolName,
 			toolArgs: meta.toolArgs,
 			payload: p,
@@ -863,7 +862,7 @@ async function rasterizeSvgBlobToPngDataUrl(blob: Blob): Promise<string | undefi
 		context.drawImage(image, 0, 0, targetSize.width, targetSize.height)
 		return canvas.toDataURL('image/png')
 	} catch (error) {
-		logger.warn('Failed to rasterize SVG asset for model upload', { error })
+		console.warn('Failed to rasterize SVG asset for model upload', { error })
 		return undefined
 	}
 }
@@ -1110,7 +1109,7 @@ async function measureImageNaturalSize(blob: Blob): Promise<ImageNaturalSize | u
 			URL.revokeObjectURL(url)
 		}
 	} catch {
-		logger.warn('Failed to measure image natural size')
+		console.warn('Failed to measure image natural size')
 		return undefined
 	}
 }
@@ -1294,7 +1293,7 @@ export class AgentBase {
 			defaultMaxToolCalling: DEFAULT_AGENT_MAX_TOOL_CALLING,
 		}))
 		this.llm.maxToolCalling = maxToolCalling
-		this.#debugEnabled = args.debug ?? true
+		this.#debugEnabled = args.debug ?? false
 		this.#debugLabel = debugLabel || 'Agent'
 		this.state = {
 			status: 'idle',
@@ -1386,15 +1385,19 @@ export class AgentBase {
 		return this.messages
 	}
 
+	protected get debugEnabled(): boolean {
+		return this.#debugEnabled
+	}
+
 	#maybeDebugLogMessages() {
 		if (!this.#debugEnabled) return
 		if (this.#lastDebugMessagesRef === this.messages) return
 		this.#lastDebugMessagesRef = this.messages
 		const debugMessages = this.getDebugMessages()
-		logger.log(`[${this.#debugLabel}] messages`, debugMessages)
+		console.log(`[${this.#debugLabel}] messages`, debugMessages)
 		const faultResultCount = debugMessages.filter((message) => isFaultResultMessage(message)).length
 		if (faultResultCount >= DEBUG_FAULT_RESULT_THRESHOLD && faultResultCount !== this.#lastHighFaultResultCount) {
-			logger.error(`[${this.#debugLabel}] debug messages reached high fault result count`, {
+			console.error(`[${this.#debugLabel}] debug messages reached high fault result count`, {
 				threshold: DEBUG_FAULT_RESULT_THRESHOLD,
 				faultResultCount,
 				messages: debugMessages,
@@ -1546,7 +1549,7 @@ export class AgentBase {
 			const ownerName = typeof this.constructor?.name === 'string' && this.constructor.name.trim()
 				? this.constructor.name.trim()
 				: 'Agent'
-			logger.warn(`[${ownerName}.addTool] Duplicate tool name "${tool.name}" found; overriding previous tool.`)
+			if (this.#debugEnabled) console.warn(`[${ownerName}.addTool] Duplicate tool name "${tool.name}" found; overriding previous tool.`)
 			for (let i = duplicateIndexes.length - 1; i >= 0; i -= 1) {
 				this.llm.tools.splice(duplicateIndexes[i]!, 1)
 			}
@@ -1793,7 +1796,7 @@ export class AgentBase {
 				const json = JSON.stringify(rounded)
 				content = typeof json === 'string' ? json : 'null'
 			} catch (err: unknown) {
-				logger.warn('Failed to serialize tool content for OpenAI tool message:', err)
+				if (this.#debugEnabled) console.warn('Failed to serialize tool content for OpenAI tool message:', err)
 				content = JSON.stringify({
 					error: 'Failed to serialize tool content',
 					message: err instanceof Error ? err.message : String(err),
@@ -2043,7 +2046,7 @@ export class AgentBase {
 			: ''
 		const originalContextTokens = countEstimatedTokens(normalizedContext)
 		if (originalContextTokens > MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS) {
-			logger.warn(`[${this.constructor.name}] Initial context exceeded ${MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS} estimated tokens. Please reduce the initial context payload.`, {
+			if (this.#debugEnabled) console.warn(`[${this.constructor.name}] Initial context exceeded ${MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS} estimated tokens. Please reduce the initial context payload.`, {
 				instructionPreview: instruction.slice(0, 200),
 				originalContextTokens,
 				keptContextTokens: originalContextTokens,
@@ -2117,7 +2120,7 @@ export class AgentBase {
 		const seed = String(instruction ?? '').trim()
 		if (!this.#initialInstructionContextPromise) {
 			this.#initialInstructionContextPromise = this.buildInitialInstructionContext(seed).catch((error) => {
-				logger.warn(`[${this.constructor.name}] Failed to build initial instruction context.`, { error })
+				if (this.#debugEnabled) console.warn(`[${this.constructor.name}] Failed to build initial instruction context.`, { error })
 				return undefined
 			})
 		}

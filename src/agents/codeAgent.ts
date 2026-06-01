@@ -1,12 +1,12 @@
 import { z } from 'zod'
 
-import type { SandboxEntryPoint, SandboxWorkerFactory } from '../../../shared/sandbox/core'
-import { SandboxClientCore } from '../../../shared/sandbox/core'
+import type { SandboxEntryPoint, SandboxWorkerFactory } from '../sandbox/core'
+import { SandboxClientCore } from '../sandbox/core'
 import type {
 	SandboxBuildApiGlobalsSnapshotResult,
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerExecutionErrorDetails,
-} from '../../../shared/sandbox/sandboxTypes'
+} from '../sandbox/sandboxTypes'
 import { type AgentAssetStore } from './agent'
 import { ApiAgent, type ApiAgentExtendGraph } from './apiAgent'
 import type { AgentBudgetDecision } from './agentBudget'

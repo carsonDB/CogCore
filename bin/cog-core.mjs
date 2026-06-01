@@ -18,10 +18,13 @@ if (command !== 'build-api-specs') {
 }
 
 const here = dirname(fileURLToPath(import.meta.url))
-const script = resolve(here, '../src/agents/build_API_graph.mts')
+const script = resolve(here, '../dist/agents/build_API_graph.mjs')
 const require = createRequire(import.meta.url)
 const tsxImport = pathToFileURL(require.resolve('tsx')).href
-const result = spawnSync(process.execPath, ['--import', tsxImport, script, ...args], {
+const runnerArgs = script.endsWith('.ts') || script.endsWith('.tsx') || script.endsWith('.mts')
+	? ['--import', tsxImport, script, ...args]
+	: [script, ...args]
+const result = spawnSync(process.execPath, runnerArgs, {
 	stdio: 'inherit',
 })
 

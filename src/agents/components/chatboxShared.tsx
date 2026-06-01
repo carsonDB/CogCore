@@ -15,10 +15,6 @@ export const CHATBOX_NESTED_TOOLTIP_ATTR = 'data-chatbox-tooltip-inside'
 export const MARKDOWN_CONTENT_CLASS =
     'min-w-0 max-w-full text-xs text-left leading-relaxed break-words [overflow-wrap:anywhere] [&_h1]:text-base [&_h1]:font-semibold [&_h1]:my-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:my-1 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:my-1 [&_p]:my-1 [&_p]:break-words [&_p]:[overflow-wrap:anywhere] [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_li]:break-words [&_li]:[overflow-wrap:anywhere] [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_table]:border-collapse [&_thead_tr]:border-b [&_tbody_tr]:border-b [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1'
 
-const logger = {
-	warn: (...args: unknown[]) => console.warn(...args),
-}
-
 export const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
 export const MARKDOWN_COMPONENTS = {
     img: (props: React.ImgHTMLAttributes<HTMLImageElement>) => {
@@ -438,7 +434,7 @@ function useResolvedImageDataUrls(agent: ChatAgent, sources: string[]): { urls: 
                     try {
                         return await agent.backend.resolveAssetToDataUrl(String(src ?? ''))
                     } catch (err) {
-                        logger.warn('Failed to resolve chat image asset', { source: src, error: err })
+                        console.warn('Failed to resolve chat image asset', { source: src, error: err })
                         return ''
                     }
                 })
@@ -480,7 +476,7 @@ export function useResolvedImageDataUrlMap(agent: ChatAgent, sources: string[]):
                         const url = await agent.backend.resolveAssetToDataUrl(key)
                         return [key, url] as const
                     } catch (err) {
-                        logger.warn('Failed to resolve pending image asset', { source: key, error: err })
+                        console.warn('Failed to resolve pending image asset', { source: key, error: err })
                         return [key, ''] as const
                     }
                 })

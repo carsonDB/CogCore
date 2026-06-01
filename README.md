@@ -27,7 +27,7 @@ It owns runtime concerns such as agent orchestration, LLM roles, persistence, to
 ## Prerequisites
 
 - A TypeScript application that runs CogCore in a browser-compatible JavaScript environment.
-- An OpenRouter API key, or an application relay that provides OpenRouter-compatible credentials to `OpenRouterProvider`.
+- An LLM provider and optional transport endpoint. CogCore does not ship a default AI URL; configure a provider and, for app relays, `llm.transport.baseUrl` before creating agents.
 - Optional for `CodeAgent`: one AI-facing API entry file per `CodeAgent` entry point, named like `*.api.ts`. This file defines the product API surface that generated sandbox code is allowed to inspect and call.
 
 ## Install
@@ -53,12 +53,14 @@ import { z } from 'zod'
 cogCore.configure({
 	llm: {
 		provider: new OpenRouterProvider(),
-		baseUrl: '/ai',
-		apiKey: userOrRelayCredential,
+		transport: {
+			baseUrl: '/ai',
+			apiKey: userOrRelayCredential,
+		},
 		roles: {
-			chat: 'anthropic/claude-sonnet-4.6',
-			execute: 'openai/gpt-5.4-mini',
-			text: 'openai/gpt-5.4-mini',
+			chat: 'openai/gpt-5.4-mini',
+			execute: 'google/gemini-3-flash-preview',
+			text: 'minimax/minimax-m2.7',
 		},
 	},
 })
@@ -86,7 +88,6 @@ agent.addTool({
 ```
 
 For a complete walkthrough with the default `Chatbox`, custom chat UI integration, worker agents, API-aware code execution, and custom tools, see the [developer tutorial](docs/developer-tutorial.md).
-
 ## Agents (Roles) Orchestration
 
 CogCore's default shape is a user-facing chat agent that delegates focused work only when the task calls for it:
@@ -105,7 +106,7 @@ The roles are intentionally separated:
 - `CodeAgent` is a built-in `WorkerAgent` that writes JavaScript for one configured API entry point, executes candidate code in the lightweight sandbox, and can retry against validation feedback.
 - `ApiAgent` is a built-in `WorkerAgent` used by `CodeAgent` when exact API contracts are needed. It answers from the generated spec for that one entry point, rather than searching across multiple API entry files.
 
-Besides `CodeAgent` and `ApiAgent`, CogCore includes other focused worker roles such as `ResearchAgent` for web-backed research, `MediaAgent` for asset generation and retrieval, `RecallAgent` for prior-chat recall, and `DistillAgent` for extracting reusable skill tips.
+Besides `CodeAgent` and `ApiAgent`, CogCore includes other focused worker roles such as `ResearchAgent` for web-backed research, `MediaAgent` for asset generation and retrieval, `RecallAgent` for prior-chat recall, and `DistillAgent` for extracting reusable skill tips. `MediaAgent` is host-backed: pass `media` callbacks to `cogCore.configure(...)`, then use `media: true` on agents that should expose those tools.
 
 This keeps the host app in control: you decide which APIs exist, what payload enters the sandbox, how generated code is verified, and which writes are allowed.
 
@@ -114,6 +115,8 @@ This keeps the host app in control: you decide which APIs exist, what payload en
 `CodeAgent` writes normal JavaScript against your API entry point. The generated code and its API schema are checked before execution, then run inside a lightweight browser-friendly sandbox using JavaScript `Function`.
 
 CogCore expects the host application to provide the API payload, permission boundary, and verification callback. It does not need a Docker, VM, or local-system sandbox for the normal browser app workflow.
+
+
 
 ## Skill Learning
 

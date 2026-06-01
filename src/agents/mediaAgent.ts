@@ -1,16 +1,15 @@
 import { z } from 'zod'
 
-import { editImage, type LLM } from './llm'
+import type { LLM } from './llm'
 import { AgentBase, formatInstructionWithContext, type AgentBackend } from './agent'
 import { WorkerAgent } from './workerAgent'
 import type { ChatMessage, ToolMessage } from './chatTypes'
-import { STOCK_IMAGE_SOURCE, searchStockMaterials, sortImageMaterials } from '../../../shared/mediaUtils'
-import { removeBackground } from '../../../shared/visionUtils'
-import { isDev } from '../../../shared/env-utils'
+import type { CogCoreMediaConfig, MediaImageResult } from './mediaConfig'
 
 type MediaAgentConfig = {
 	llm: LLM
 	assetBackend: AgentBackend
+	media: CogCoreMediaConfig
 	systemPrompt?: string
 }
 
@@ -98,11 +97,6 @@ function createStoredAssetPayload(result: StoredRemoteAsset) {
 	}
 }
 
-function summarizeFailedSources(failedSources: Array<{ source: string }>): string {
-	if (failedSources.length === 0) return ''
-	return ` ${failedSources.length} source${failedSources.length === 1 ? '' : 's'} unavailable.`
-}
-
 async function storeRemoteAsset(
 	assetBackend: AgentBackend,
 	args: { url: string; name?: string },
@@ -139,6 +133,8 @@ export function buildMediaAgentInstruction(args: { instruction: string; context?
 	})
 }
 
+type AvailableMediaTool = 'draw_image' | 'edit_image' | 'search_stock_images' | 'fetch_asset'
+
 export function getLatestMediaAgentToolResult(messages: ChatMessage[]): MediaAgentToolResult | undefined {
 	for (let i = messages.length - 1; i >= 0; i -= 1) {
 		const message = messages[i]
@@ -166,15 +162,36 @@ export class MediaAgent extends WorkerAgent {
 			systemPrompt,
 			persistence: false,
 			media: false,
-			debug: true,
+			debug: false,
 		})
 
-		registerMediaAgentTools(this, args.assetBackend)
+		registerMediaAgentTools(this, args.assetBackend, args.media)
 	}
 }
 
-function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): void {
-	agent.addTool({
+function getAvailableMediaTools(media: CogCoreMediaConfig): AvailableMediaTool[] {
+	const tools: AvailableMediaTool[] = ['fetch_asset']
+	if (media.generateImage) tools.push('draw_image')
+	if (media.editImage || media.removeBackground) tools.push('edit_image')
+	if (media.searchImages) tools.push('search_stock_images')
+	return tools
+}
+
+async function normalizeMediaUrl(value: string | Blob): Promise<string> {
+	if (typeof value === 'string') return value
+	return await blobToDataUrl(value)
+}
+
+function normalizeSearchResults(results: MediaImageResult[]): MediaImageResult[] {
+	return [...results]
+		.filter((result) => typeof result?.url === 'string' && result.url.trim().length > 0)
+		.toSorted((a, b) => (b.score ?? Number.NEGATIVE_INFINITY) - (a.score ?? Number.NEGATIVE_INFINITY))
+}
+
+function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend, media: CogCoreMediaConfig): void {
+	const availableTools = getAvailableMediaTools(media)
+
+	if (media.generateImage) agent.addTool({
 		name: 'draw_image',
 		description: 'Generate an image given a text description. Returns a generated image asset name and metadata.',
 		parameters: z.object({
@@ -187,18 +204,19 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 		callback: async ({ name, description, width, height, backgroundTransparent }, { setToolState, stopSignal }) => {
 			throwIfAborted(stopSignal)
 			setToolState({ forUser: 'Generating image...' })
-			const imageUrl = await editImage(description, {
-				size: { width, height },
-				forTest: isDev ? true : false,
+			const imageUrl = await Promise.resolve(media.generateImage!({
+				prompt: description,
+				width,
+				height,
 				signal: stopSignal,
-			})
+			}))
 
 			let finalImageUrl = imageUrl
 			if (backgroundTransparent) {
+				if (!media.removeBackground) throw new Error('backgroundTransparent requires configured media.removeBackground')
 				throwIfAborted(stopSignal)
 				setToolState({ forUser: 'Removing background...' })
-				const transparentBlob = await removeBackground({ url: imageUrl }, { signal: stopSignal })
-				finalImageUrl = await blobToDataUrl(transparentBlob)
+				finalImageUrl = await normalizeMediaUrl(await Promise.resolve(media.removeBackground({ imageUrl, signal: stopSignal })))
 			}
 
 			throwIfAborted(stopSignal)
@@ -206,14 +224,14 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 			const assetName = stored.name
 
 			return {
-				forUser: `Image "${assetName}" generated${backgroundTransparent ? ' with transparent background' : ''}${stored.naturalSize ? ` (${stored.naturalSize.width}脳${stored.naturalSize.height}px)` : ''}`,
+				forUser: `Image "${assetName}" generated${backgroundTransparent ? ' with transparent background' : ''}${formatNaturalSize(stored.naturalSize)}`,
 				forAI: { source: assetName, naturalSize: stored.naturalSize, backgroundTransparent: Boolean(backgroundTransparent) },
 				assets: [{ name: assetName, mimeType: stored.mimeType, kind: 'image' }],
 			}
 		},
 	})
 
-	agent.addTool({
+	if (media.editImage || media.removeBackground) agent.addTool({
 		name: 'edit_image',
 		description: 'Edit an existing saved image given its asset name. Returns the edited image asset name and metadata.',
 		parameters: z.object({
@@ -250,17 +268,21 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 
 			throwIfAborted(stopSignal)
 			setToolState({ forUser: 'Editing image...' })
-			let finalImageUrl = await editImage(description, {
-				imageUrl: sourceImageUrl,
-				size,
-				signal: stopSignal,
-			})
+			let finalImageUrl = media.editImage
+				? await Promise.resolve(media.editImage({
+					prompt: description,
+					imageUrl: sourceImageUrl,
+					width: size?.width,
+					height: size?.height,
+					signal: stopSignal,
+				}))
+				: sourceImageUrl
 
 			if (backgroundTransparent) {
+				if (!media.removeBackground) throw new Error('backgroundTransparent requires configured media.removeBackground')
 				throwIfAborted(stopSignal)
 				setToolState({ forUser: 'Removing background...' })
-				const transparentBlob = await removeBackground({ url: finalImageUrl }, { signal: stopSignal })
-				finalImageUrl = await blobToDataUrl(transparentBlob)
+				finalImageUrl = await normalizeMediaUrl(await Promise.resolve(media.removeBackground({ imageUrl: finalImageUrl, signal: stopSignal })))
 			}
 
 			throwIfAborted(stopSignal)
@@ -272,7 +294,7 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 			})
 
 			return {
-				forUser: `Image "${stored.name}" created by editing "${requestedImageName}"${backgroundTransparent ? ' with transparent background' : ''}${stored.naturalSize ? ` (${stored.naturalSize.width}脳${stored.naturalSize.height}px)` : ''}`,
+				forUser: `Image "${stored.name}" created by editing "${requestedImageName}"${backgroundTransparent ? ' with transparent background' : ''}${formatNaturalSize(stored.naturalSize)}`,
 				forAI: {
 					source: stored.name,
 					sourceImage: requestedImageName,
@@ -285,31 +307,29 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 		},
 	})
 
-	agent.addTool({
+	if (media.searchImages) agent.addTool({
 		name: 'search_stock_images',
 		description: 'Search configured stock-image sources, rank the matches against the description, and save the best image to ChatBackend storage.',
 		parameters: z.object({
 			description: z.string().min(1, 'description is required'),
-			source: z.enum(STOCK_IMAGE_SOURCE).optional().default('pixabay'),
+			source: z.string().min(1, 'source must be non-empty').optional(),
 			name: z.string().min(1, 'name must be non-empty').optional(),
 		}),
 		callback: async ({ description, source, name }, { setToolState, stopSignal }) => {
 			const requestedDescription = String(description ?? '').trim()
 			throwIfAborted(stopSignal)
 			setToolState({ forUser: 'Searching stock images...' })
-			const { materials, requestedSources, failedSources } = await searchStockMaterials({
-				description: requestedDescription,
+			const results = normalizeSearchResults(await Promise.resolve(media.searchImages!({
+				query: requestedDescription,
 				source,
 				signal: stopSignal,
-			})
+			})))
 
-			if (materials.length === 0) {
+			if (results.length === 0) {
 				return {
-					forUser: `No stock images found for "${requestedDescription}".${summarizeFailedSources(failedSources)}`,
+					forUser: `No stock images found for "${requestedDescription}".`,
 					forAI: {
 						description: requestedDescription,
-						requestedSources,
-						failedSources,
 						bestMatch: undefined,
 						candidates: [],
 					},
@@ -317,18 +337,14 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 			}
 
 			throwIfAborted(stopSignal)
-			setToolState({ forUser: 'Ranking stock images...' })
-			const { rankedMaterials } = await sortImageMaterials(requestedDescription, materials, { signal: stopSignal })
-			const candidates = rankedMaterials.slice(0, 20)
+			const candidates = results.slice(0, 20)
 			const bestMatch = candidates[0]
 
 			if (!bestMatch) {
 				return {
-					forUser: `No stock images found for "${requestedDescription}" after ranking.${summarizeFailedSources(failedSources)}`,
+					forUser: `No stock images found for "${requestedDescription}" after filtering configured search results.`,
 					forAI: {
 						description: requestedDescription,
-						requestedSources,
-						failedSources,
 						bestMatch: undefined,
 						candidates: [],
 					},
@@ -337,29 +353,27 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 
 			throwIfAborted(stopSignal)
 			setToolState({ forUser: 'Importing best stock image...' })
-			const storedAsset = await storeRemoteAsset(assetBackend, { url: bestMatch.material.url, name }, { signal: stopSignal })
+			const storedAsset = await storeRemoteAsset(assetBackend, { url: bestMatch.url, name }, { signal: stopSignal })
 			const storedPayload = createStoredAssetPayload(storedAsset)
 
 			return {
-				forUser: `Best stock image "${storedAsset.stored.name}" saved from ${bestMatch.material.source}${formatNaturalSize(storedAsset.stored.naturalSize)}. Ranked ${candidates.length} candidate${candidates.length === 1 ? '' : 's'} across ${requestedSources.length} source${requestedSources.length === 1 ? '' : 's'}.${summarizeFailedSources(failedSources)}`,
+				forUser: `Best stock image "${storedAsset.stored.name}" saved from ${bestMatch.source ?? 'configured media search'}${formatNaturalSize(storedAsset.stored.naturalSize)}. Ranked ${candidates.length} candidate${candidates.length === 1 ? '' : 's'}.`,
 				forAI: {
 					...storedPayload.forAI,
 					description: requestedDescription,
-					requestedSources,
-					failedSources,
 					bestMatch: {
-						provider: bestMatch.material.source,
-						url: bestMatch.material.url,
-						previewURL: bestMatch.material.previewURL,
-						description: bestMatch.material.description,
+						provider: bestMatch.source,
+						url: bestMatch.url,
+						previewURL: bestMatch.previewUrl,
+						description: bestMatch.description,
 						score: bestMatch.score,
 					},
-					candidates: candidates.map(({ material, score }) => ({
-						provider: material.source,
-						url: material.url,
-						previewURL: material.previewURL,
-						description: material.description,
-						score,
+					candidates: candidates.map((candidate) => ({
+						provider: candidate.source,
+						url: candidate.url,
+						previewURL: candidate.previewUrl,
+						description: candidate.description,
+						score: candidate.score,
 					})),
 				},
 				assets: storedPayload.assets,
@@ -369,7 +383,7 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 
 	agent.addTool({
 		name: 'fetch_asset',
-		description: 'Download an asset from a URL and save it to ChatBackend storage. Returns the saved asset name and metadata.',
+		description: `Download an asset from a URL and save it to ChatBackend storage. Available media tools: ${availableTools.join(', ')}.`,
 		parameters: z.object({
 			url: z.string().url('url must be a valid URL'),
 			name: z.string().min(1, 'name must be non-empty').optional(),
@@ -388,5 +402,3 @@ function registerMediaAgentTools(agent: AgentBase, assetBackend: AgentBackend): 
 		},
 	})
 }
-
-

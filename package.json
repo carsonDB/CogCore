@@ -1,21 +1,20 @@
 {
   "name": "cog-core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "API-native TypeScript runtime for building agent workflows around host application APIs.",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
-  "main": "src/index.ts",
-  "types": "src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": {
     "cog-core": "./bin/cog-core.mjs"
   },
   "files": [
     "bin",
+    "dist",
     "docs",
-    "src",
-    "!src/__tests__",
     "README.md"
   ],
   "keywords": [
@@ -25,34 +24,138 @@
     "automation",
     "runtime"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
-    ".": "./src/index.ts",
-    "./API": "./src/agents/API.ts",
-    "./agent": "./src/agents/agent.ts",
-    "./workerAgent": "./src/agents/workerAgent.ts",
-    "./apiAgent": "./src/agents/apiAgent.ts",
-    "./apiSpecRegistry": "./src/agents/apiSpecRegistry.ts",
-    "./chatAgent": "./src/agents/chatAgent.ts",
-    "./chatMarkdown": "./src/agents/chatMarkdown.ts",
-    "./chatTypes": "./src/agents/chatTypes.ts",
-    "./chatbox": "./src/agents/chatbox.tsx",
-    "./codeAgent": "./src/agents/codeAgent.ts",
-    "./codeUtils": "./src/agents/codeUtils.ts",
-    "./defaultTools": "./src/agents/defaultTools.ts",
-    "./llm": "./src/agents/llm.ts",
-    "./modelRoles": "./src/agents/modelRoles.ts",
-    "./relatedSearch": "./src/agents/relatedSearch.ts",
-    "./usageStatsStore": "./src/agents/usageStatsStore.ts",
-    "./setup": "./src/setup.ts",
-    "./runtimeGuard": "./src/runtimeGuard/index.ts",
-    "./sandbox": "./src/sandbox/index.ts",
-    "./validation": "./src/validation/index.ts"
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./API": {
+      "source": "./src/agents/API.ts",
+      "types": "./dist/agents/API.d.ts",
+      "import": "./dist/agents/API.js"
+    },
+    "./agent": {
+      "source": "./src/agents/agent.ts",
+      "types": "./dist/agents/agent.d.ts",
+      "import": "./dist/agents/agent.js"
+    },
+    "./workerAgent": {
+      "source": "./src/agents/workerAgent.ts",
+      "types": "./dist/agents/workerAgent.d.ts",
+      "import": "./dist/agents/workerAgent.js"
+    },
+    "./apiAgent": {
+      "source": "./src/agents/apiAgent.ts",
+      "types": "./dist/agents/apiAgent.d.ts",
+      "import": "./dist/agents/apiAgent.js"
+    },
+    "./apiSpecRegistry": {
+      "source": "./src/agents/apiSpecRegistry.ts",
+      "types": "./dist/agents/apiSpecRegistry.d.ts",
+      "import": "./dist/agents/apiSpecRegistry.js"
+    },
+    "./chatAgent": {
+      "source": "./src/agents/chatAgent.ts",
+      "types": "./dist/agents/chatAgent.d.ts",
+      "import": "./dist/agents/chatAgent.js"
+    },
+    "./chatMarkdown": {
+      "source": "./src/agents/chatMarkdown.ts",
+      "types": "./dist/agents/chatMarkdown.d.ts",
+      "import": "./dist/agents/chatMarkdown.js"
+    },
+    "./chatTypes": {
+      "source": "./src/agents/chatTypes.ts",
+      "types": "./dist/agents/chatTypes.d.ts",
+      "import": "./dist/agents/chatTypes.js"
+    },
+    "./chatbox": {
+      "source": "./src/agents/chatbox.tsx",
+      "types": "./dist/agents/chatbox.d.ts",
+      "import": "./dist/agents/chatbox.js"
+    },
+    "./codeAgent": {
+      "source": "./src/agents/codeAgent.ts",
+      "types": "./dist/agents/codeAgent.d.ts",
+      "import": "./dist/agents/codeAgent.js"
+    },
+    "./codeUtils": {
+      "source": "./src/agents/codeUtils.ts",
+      "types": "./dist/agents/codeUtils.d.ts",
+      "import": "./dist/agents/codeUtils.js"
+    },
+    "./defaultTools": {
+      "source": "./src/agents/defaultTools.ts",
+      "types": "./dist/agents/defaultTools.d.ts",
+      "import": "./dist/agents/defaultTools.js"
+    },
+    "./llm": {
+      "source": "./src/agents/llm.ts",
+      "types": "./dist/agents/llm.d.ts",
+      "import": "./dist/agents/llm.js"
+    },
+    "./embeddingConfig": {
+      "source": "./src/agents/embeddingConfig.ts",
+      "types": "./dist/agents/embeddingConfig.d.ts",
+      "import": "./dist/agents/embeddingConfig.js"
+    },
+    "./mediaConfig": {
+      "source": "./src/agents/mediaConfig.ts",
+      "types": "./dist/agents/mediaConfig.d.ts",
+      "import": "./dist/agents/mediaConfig.js"
+    },
+    "./modelRoles": {
+      "source": "./src/agents/modelRoles.ts",
+      "types": "./dist/agents/modelRoles.d.ts",
+      "import": "./dist/agents/modelRoles.js"
+    },
+    "./relatedSearch": {
+      "source": "./src/agents/relatedSearch.ts",
+      "types": "./dist/agents/relatedSearch.d.ts",
+      "import": "./dist/agents/relatedSearch.js"
+    },
+    "./retrieval": {
+      "source": "./src/agents/retrieval.ts",
+      "types": "./dist/agents/retrieval.d.ts",
+      "import": "./dist/agents/retrieval.js"
+    },
+    "./usageStatsStore": {
+      "source": "./src/agents/usageStatsStore.ts",
+      "types": "./dist/agents/usageStatsStore.d.ts",
+      "import": "./dist/agents/usageStatsStore.js"
+    },
+    "./setup": {
+      "source": "./src/setup.ts",
+      "types": "./dist/setup.d.ts",
+      "import": "./dist/setup.js"
+    },
+    "./runtimeGuard": {
+      "source": "./src/runtimeGuard/index.ts",
+      "types": "./dist/runtimeGuard/index.d.ts",
+      "import": "./dist/runtimeGuard/index.js"
+    },
+    "./sandbox": {
+      "source": "./src/sandbox/index.ts",
+      "types": "./dist/sandbox/index.d.ts",
+      "import": "./dist/sandbox/index.js"
+    },
+    "./validation": {
+      "source": "./src/validation/index.ts",
+      "types": "./dist/validation/index.d.ts",
+      "import": "./dist/validation/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.json --noEmit",
     "build:api-specs": "node ./bin/cog-core.mjs build-api-specs",
-    "test": "node ../shared/node_modules/vitest/vitest.mjs run --config ../cogCore/vitest.config.ts",
-    "test:watch": "node ../shared/node_modules/vitest/vitest.mjs --config ../cogCore/vitest.config.ts"
+    "prepublishOnly": "pnpm run build",
+    "test": "vitest run --config ./vitest.config.ts",
+    "test:watch": "vitest --config ./vitest.config.ts"
   },
   "dependencies": {
     "@jridgewell/trace-mapping": "^0.3.31",
@@ -86,7 +189,6 @@
     "lucide-react": "^0.553.0",
     "mime": "^2.4.6",
     "process": "^0.11.10",
-    "react": "^19.2.4",
     "react-hook-form": "^7.66.1",
     "react-icons": "^5.6.0",
     "react-markdown": "^10.1.0",
@@ -100,6 +202,10 @@
     "yaml": "^2.7.0",
     "zod": "^4.3.5"
   },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
   "devDependencies": {
     "@types/color": "^4.2.0",
     "@types/diff": "^4.0.2",
@@ -108,7 +214,8 @@
     "@types/node": "^25.6.2",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "vitest": "^2.1.3"
   }
 }
-

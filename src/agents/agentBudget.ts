@@ -1,7 +1,5 @@
 import type { LLMMaxToolCallingUpdate, LLMStats } from './llm'
 
-import { logger } from '../../../shared/shared-utils'
-
 export const DEFAULT_AGENT_REQUEST_MAX_TOKENS = 1e7
 
 type AgentBudgetSnapshot = Pick<LLMStats, 'inputTokens' | 'outputTokens' | 'cached_tokens' | 'totalCost'>
@@ -129,10 +127,6 @@ export class AgentBudgetManager {
         }
 
         if (source === 'low-level-tool-limit' || toolCallsRemaining <= 0) {
-            logger.warn('[AgentBudget] stopping after tool-call budget was exhausted.', {
-                source,
-                metrics,
-            })
             return {
                 action: 'stop',
                 reason: source === 'low-level-tool-limit' ? 'low-level-tool-limit' : 'tool-calls',
@@ -141,10 +135,6 @@ export class AgentBudgetManager {
         }
 
         if (tokensRemaining <= 0) {
-            logger.warn('[AgentBudget] stopping after turn token budget was exhausted.', {
-                source,
-                metrics,
-            })
             return {
                 action: 'stop',
                 reason: 'tokens',
@@ -160,10 +150,6 @@ export class AgentBudgetManager {
             )
         if (shouldForceReturn) {
             this.#returnOnlyMode = true
-            logger.warn('[AgentBudget] forcing return-only mode near execution budget limit.', {
-                source,
-                metrics,
-            })
             return {
                 action: 'force-return',
                 reason: toolCallsRemaining <= this.config.forceReturnRemainingToolCalls ? 'tool-calls' : 'tokens',

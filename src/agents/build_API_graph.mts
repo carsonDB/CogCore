@@ -1046,28 +1046,39 @@ function isZodSchema(value: unknown): value is { safeParse: (input: unknown) => 
 	return Boolean(value) && typeof (value as { safeParse?: unknown }).safeParse === 'function'
 }
 
-async function enrichPluginAgentNodes(args: { repoRoot: string; nodes: APIGraphNode[] }): Promise<APIGraphNode[]> {
-	const pluginTypesAbs = path.join(args.repoRoot, 'web-app', 'src', 'plugin', 'pluginTypes.ts')
-	if (!fileExists(pluginTypesAbs)) return args.nodes
-
-	const moduleUrl = pathToFileURL(pluginTypesAbs).href
-	const pluginTypesModule = await import(moduleUrl) as Record<string, unknown>
+async function enrichRuntimeSchemaNodes(args: {
+	repoRoot: string
+	nodes: APIGraphNode[]
+	runtimeSchemaModules: string[]
+}): Promise<APIGraphNode[]> {
 	const schemaByNodeId = new Map<string, { schema: unknown; meta: Record<string, unknown> }>()
 
-	for (const [exportName, exportValue] of Object.entries(pluginTypesModule)) {
-		if (!exportName.endsWith('Schema')) continue
-		if (!isZodSchema(exportValue)) continue
+	for (const runtimeSchemaModule of args.runtimeSchemaModules) {
+		const schemaAbs = path.resolve(args.repoRoot, runtimeSchemaModule)
+		if (!fileExists(schemaAbs)) {
+			throw new Error(`Runtime schema module not found: ${schemaAbs}`)
+		}
 
-		const typeName = exportName.slice(0, -'Schema'.length).trim()
-		if (!typeName) continue
+		const moduleUrl = pathToFileURL(schemaAbs).href
+		const schemaModule = await import(moduleUrl) as Record<string, unknown>
+		const sourcePath = path.relative(args.repoRoot, schemaAbs).split(path.sep).join('/')
 
-		schemaByNodeId.set(`web-app/src/plugin/pluginTypes.ts#${typeName}`, {
-			schema: zodToJSONSchema(exportValue as any),
-			meta: {
-				runtimeSchemaExport: exportName,
-				runtimeSchemaSource: 'zod',
-			},
-		})
+		for (const [exportName, exportValue] of Object.entries(schemaModule)) {
+			if (!exportName.endsWith('Schema')) continue
+			if (!isZodSchema(exportValue)) continue
+
+			const typeName = exportName.slice(0, -'Schema'.length).trim()
+			if (!typeName) continue
+
+			schemaByNodeId.set(`${sourcePath}#${typeName}`, {
+				schema: zodToJSONSchema(exportValue as any),
+				meta: {
+					runtimeSchemaExport: exportName,
+					runtimeSchemaModule: sourcePath,
+					runtimeSchemaSource: 'zod',
+				},
+			})
+		}
 	}
 
 	if (schemaByNodeId.size === 0) return args.nodes
@@ -1206,8 +1217,9 @@ function parseCliArgs(argv: string[]) {
 		root?: string
 		outDir?: string
 		entries: string[]
+		runtimeSchemaModules: string[]
 		help?: boolean
-	} = { entries: [] }
+	} = { entries: [], runtimeSchemaModules: [] }
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]
 		if (arg === '--help' || arg === '-h') {
@@ -1242,6 +1254,18 @@ function parseCliArgs(argv: string[]) {
 			args.entries.push(arg.slice('--entry='.length))
 			continue
 		}
+		if (arg === '--runtimeSchemaModule' || arg === '--runtime-schema-module') {
+			args.runtimeSchemaModules.push(argv[++i])
+			continue
+		}
+		if (arg.startsWith('--runtimeSchemaModule=')) {
+			args.runtimeSchemaModules.push(arg.slice('--runtimeSchemaModule='.length))
+			continue
+		}
+		if (arg.startsWith('--runtime-schema-module=')) {
+			args.runtimeSchemaModules.push(arg.slice('--runtime-schema-module='.length))
+			continue
+		}
 		throw new Error(`Unknown argument: ${arg}`)
 	}
 	return args
@@ -1249,12 +1273,13 @@ function parseCliArgs(argv: string[]) {
 
 function printHelp() {
 	console.log([
-		'Usage: cog-core build-api-specs [--root <dir>] [--outDir <dir>] [--entry <file>...]',
+		'Usage: cog-core build-api-specs [--root <dir>] [--outDir <dir>] [--entry <file>...] [--runtimeSchemaModule <file>...]',
 		'',
 		'Options:',
-		'  --root     Project root used for source ids and relative entry paths. Defaults to the current working directory.',
-		'  --outDir   Output directory for generated *.json and *.d.ts files. Defaults to <root>/generated/api-specs.',
-		'  --entry    Specific *.api.ts file to build. May be repeated. Defaults to discovering all *.api.ts files under root.',
+		'  --root                 Project root used for source ids and relative entry paths. Defaults to the current working directory.',
+		'  --outDir               Output directory for generated *.json and *.d.ts files. Defaults to <root>/generated/api-specs.',
+		'  --entry                Specific *.api.ts file to build. May be repeated. Defaults to discovering all *.api.ts files under root.',
+		'  --runtimeSchemaModule  Optional module exporting Zod schemas named <TypeName>Schema. May be repeated.',
 	].join('\n'))
 }
 
@@ -1325,6 +1350,7 @@ async function buildGraphForEntryPoint(args: {
 	outDir: string
 	entryPoint: string
 	sourcePath: string
+	runtimeSchemaModules: string[]
 }) {
 	const entryAbs = path.join(args.repoRoot, args.sourcePath)
 	if (!fileExists(entryAbs)) {
@@ -1405,8 +1431,12 @@ async function buildGraphForEntryPoint(args: {
 		const filtered = sortGraphJson({
 			nodes: filterExternalNodes(merged.nodes),
 		})
-		const enrichedNodes = args.entryPoint === 'pluginAgent'
-			? await enrichPluginAgentNodes({ repoRoot: args.repoRoot, nodes: filtered.nodes })
+		const enrichedNodes = args.runtimeSchemaModules.length > 0
+			? await enrichRuntimeSchemaNodes({
+				repoRoot: args.repoRoot,
+				nodes: filtered.nodes,
+				runtimeSchemaModules: args.runtimeSchemaModules,
+			})
 			: filtered.nodes
 		const enriched = sortGraphJson({ nodes: enrichedNodes })
 		const normalized = sortGraphJson({ nodes: normalizeGraphNodesForSize(enriched.nodes) })
@@ -1481,14 +1511,15 @@ async function main() {
 				outDir,
 				entryPoint: e.entryPoint,
 				sourcePath: e.sourcePath,
+				runtimeSchemaModules: cli.runtimeSchemaModules,
 			})
 			if (r.wrote) wroteCount++
 			console.log(
-				`OK ${r.wrote ? 'WROTE' : 'SKIP '} ${e.entryPoint} â†?${path.relative(repoRoot, r.outPath)} [nodes=${r.nodes}, links=${r.links}]`,
+				`OK ${r.wrote ? 'WROTE' : 'SKIP '} ${e.entryPoint} -> ${path.relative(repoRoot, r.outPath)} [nodes=${r.nodes}, links=${r.links}]`,
 			)
 		} catch (err: any) {
 			failedCount += 1
-			console.error(`FAIL ${e.entryPoint} â†?${e.sourcePath}: ${String(err?.message ?? err)}`)
+			console.error(`FAIL ${e.entryPoint} -> ${e.sourcePath}: ${String(err?.message ?? err)}`)
 		}
 	}
 

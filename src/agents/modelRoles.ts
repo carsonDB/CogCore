@@ -117,7 +117,7 @@ export function isAgentModelRole(value: unknown): value is AgentModelRole {
 
 export function buildAgentRoleTransport(args: {
 	baseUrl: string
-	apiKey: string
+	apiKey?: string
 	role: AgentModelRole
 	modelConfigs?: AgentRoleModelInputMap
 	fallbackProvider?: LLMProviderName
@@ -134,10 +134,10 @@ export function buildAgentRoleTransport(args: {
 		baseUrl: args.baseUrl,
 		active: args.role,
 		llms: [{
-			id: args.role,
-			provider: config.provider,
-			model: config.model,
-			apiKey: args.apiKey,
+		id: args.role,
+		provider: config.provider,
+		model: config.model,
+			...(args.apiKey ? { apiKey: args.apiKey } : {}),
 			metadata,
 		}],
 		metadata,

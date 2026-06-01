@@ -27,10 +27,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IoAdd, IoArrowUp, IoChevronDown, IoChevronForward, IoCreateOutline, IoRefreshOutline, IoTrashOutline } from 'react-icons/io5'
 import ReactMarkdown from 'react-markdown'
 
-const logger = {
-    warn: (...args: unknown[]) => console.warn(...args),
-}
-
 function SubAgentTreePanel(props: { nodes: ToolStateTreeNode[] }) {
     const { nodes } = props
     if (!Array.isArray(nodes) || nodes.length === 0) return null
@@ -672,10 +668,10 @@ function ChatMessages(props: {
         try {
             const restored = await agent.restoreLatestUserTurnSnapshot()
             if (!restored) {
-                logger.warn('Failed to restore latest user turn snapshot: snapshot unavailable')
+                console.warn('Failed to restore latest user turn snapshot: snapshot unavailable')
             }
         } catch (err) {
-            logger.warn('Failed to restore latest user turn snapshot', { error: err })
+            console.warn('Failed to restore latest user turn snapshot', { error: err })
         } finally {
             setResetBusy(false)
         }

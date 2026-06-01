@@ -1,36 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-const { fetchMock } = vi.hoisted(() => ({
-	fetchMock: vi.fn(),
-}))
-
-vi.mock('../../../shared/shared-services', () => ({
-	AI_URL: 'https://example.test/ai',
-	MEDIA_URL: 'https://example.test/media',
-}))
-
-vi.mock('../../../shared/shared-utils', () => ({
-	Fetch: fetchMock,
-	logger: {
-		log: vi.fn(),
-		warn: vi.fn(),
-		error: vi.fn(),
-		record: vi.fn(),
-	},
-}))
-
-vi.mock('../../../shared/visionUtils', () => ({
-	blobToDataUrl: vi.fn(),
-	removeBackground: vi.fn(),
-}))
-
 import { AgentAssetStore } from '../agents/agent'
 import { ChatAgent } from '../agents/chatAgent'
 import { LLM, Provider, type ProviderChatCompletionRequest } from '../agents/llm'
 import { WorkerAgent } from '../agents/workerAgent'
 import { cogCore } from '../setup'
-import { logger } from '../../../shared/shared-utils'
 
 class DebugChatAgent extends ChatAgent {
 	attachSubAgent(callId: string, label: string, agent: ChatAgent) {
@@ -150,13 +125,15 @@ describe('ChatAgent.addTool', () => {
 		const snapshot = cogCore.configure({
 			llm: {
 				provider,
-				baseUrl: '/ai',
-				apiKey: 'test-key',
+				transport: {
+					baseUrl: '/ai',
+					apiKey: 'test-key',
+				},
 				roles: {
 					chat: 'test-chat',
 					execute: {
 						model: 'test-execute',
-						baseUrl: '/execute-ai',
+						transport: { baseUrl: '/execute-ai' },
 					},
 					text: {
 						provider: 'text-route',
@@ -234,8 +211,10 @@ describe('ChatAgent.addTool', () => {
 	})
 
 	it('overrides duplicate tool names and warns', async () => {
+		const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 		const agent = new ChatAgent({
 			persistence: false,
+			debug: true,
 		})
 
 		agent.addTool({
@@ -255,8 +234,8 @@ describe('ChatAgent.addTool', () => {
 		const dupTools = agent.llm.tools.filter((tool) => tool.name === 'dup_tool')
 		expect(dupTools).toHaveLength(1)
 		expect(dupTools[0]?.description).toBe('second')
-		expect(logger.warn).toHaveBeenCalledTimes(1)
-		expect(logger.warn).toHaveBeenCalledWith('[ChatAgent.addTool] Duplicate tool name "dup_tool" found; overriding previous tool.')
+		expect(warnSpy).toHaveBeenCalledTimes(1)
+		expect(warnSpy).toHaveBeenCalledWith('[ChatAgent.addTool] Duplicate tool name "dup_tool" found; overriding previous tool.')
 
 		const result = await dupTools[0]!.callback(
 			{ text: 'hello', call_id: 'test-call' } as any,

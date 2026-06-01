@@ -15,7 +15,6 @@ import {
 import { parseJsonWithRepair } from './jsonUtils'
 import { findRelatedItems, tokenizeSearchText, type RelatedSearchResult } from './relatedSearch.ts'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
-import { logger } from '../../../shared/shared-utils'
 
 type NamePath = string[]
 
@@ -803,7 +802,7 @@ export class ApiAgent extends WorkerAgent {
 						warningLimit: MAX_API_AGENT_MAX_TOOL_CALL_WARNINGS,
 					},
 				)
-				logger.warn('[ApiAgent] Tool-call limit reached; injected warning turn before forcing fallback.', {
+				if (this.debugEnabled) console.warn('[ApiAgent] Tool-call limit reached; injected warning turn before forcing fallback.', {
 					entryPoint: this.entryPoint,
 					currentStepLimit: update.currentStepLimit,
 					nextStepLimit: update.nextStepLimit,
@@ -811,7 +810,7 @@ export class ApiAgent extends WorkerAgent {
 				})
 				return true
 			}
-			logger.error('[ApiAgent] Exceeded maximum tool-call steps', {
+			if (this.debugEnabled) console.error('[ApiAgent] Exceeded maximum tool-call steps', {
 				entryPoint: this.entryPoint,
 				currentStepLimit: update.currentStepLimit,
 				nextStepLimit: update.nextStepLimit,
@@ -877,7 +876,7 @@ export class ApiAgent extends WorkerAgent {
 				graph: this.graph,
 				globals: this.globals,
 			})).catch((error) => {
-				logger.warn('[ApiAgent] Failed to build initial context brief.', {
+				if (this.debugEnabled) console.warn('[ApiAgent] Failed to build initial context brief.', {
 					entryPoint: this.entryPoint,
 					error,
 				})

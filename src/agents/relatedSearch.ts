@@ -1,6 +1,6 @@
 import Fuse from 'fuse.js'
 
-import { Retrieval, type EmbeddingInput } from './llm'
+import { Retrieval, type EmbeddingInput } from './retrieval'
 
 export type RelatedSearchCandidate<T> = {
 	item: T

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { AgentBase, AgentBackend } from './agent'
 import type { ChatMessage, PlanStep, ToolState } from './chatTypes'
 import { LLM } from './llm'
+import { getConfiguredMedia } from './mediaConfig'
 
 type PlanningAgent = AgentBase & {
 	updatePlanState: (planSteps?: PlanStep[], currentPlanStep?: number) => void
@@ -68,8 +69,8 @@ function buildResearchToolStateFromMessages(messages: ChatMessage[], setToolStat
 	}
 }
 
-export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, args?: { media: boolean; search?: boolean }): void {
-	const media = Boolean(args?.media)
+export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, args?: { media?: boolean; search?: boolean }): void {
+	const media = args?.media ? getConfiguredMedia() : undefined
 	const search = Boolean(args?.search)
 
 	if (search) {
@@ -145,6 +146,7 @@ export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, a
 						transport: agent.llm.transportConfig,
 					}),
 					assetBackend: backend,
+					media,
 				})
 				setSubAgent?.({ agent: mediaAgent, label: 'Media Agent' })
 

@@ -18,7 +18,6 @@ import {
 	type AgentInstructionInput,
 } from './agent'
 import type { ToolAIResult, ToolState } from './chatTypes'
-import { logger } from '../../../shared/shared-utils'
 
 const DEFAULT_RETURN_TOOL_PROMPT = 'Call return({ response }) to stop the agent and hand the final response back to the caller.'
 const MAX_RETURN_TOOL_REMINDER_RETRIES = 3
@@ -149,7 +148,7 @@ export class WorkerAgent extends AgentBase {
 				throw new Error(`WorkerAgent.sendInstruction: return was not called after ${MAX_RETURN_TOOL_REMINDER_RETRIES} reminder turn(s).`)
 			}
 			retryCount += 1
-			logger.warn(`[${this.constructor.name}] return tool was not called; sending reminder ${retryCount}/${MAX_RETURN_TOOL_REMINDER_RETRIES}.`, {
+			if (this.debugEnabled) console.warn(`[${this.constructor.name}] return tool was not called; sending reminder ${retryCount}/${MAX_RETURN_TOOL_REMINDER_RETRIES}.`, {
 				instructionPreview: instruction.slice(0, 200),
 				retryCount,
 			})
@@ -307,7 +306,7 @@ export class WorkerAgent extends AgentBase {
 				await addAgentSkillItems({ items })
 			}
 		} catch (error) {
-			logger.warn(`[${this.constructor.name}] Failed to persist distilled skills.`, {
+			if (this.debugEnabled) console.warn(`[${this.constructor.name}] Failed to persist distilled skills.`, {
 				entryPoint: this.resolveSkillEntryPoint(),
 				error,
 			})

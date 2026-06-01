@@ -8,9 +8,9 @@ This guide moves from a complete quick start to the architecture used by realist
 
 ## 1. Quick Start: One Chat Agent, One Tool, One UI
 
-Install or link the package as `cog-core`, then configure it once before constructing agents.
+Install or link the package as `cog-core`, then configure it once before constructing agents. CogCore has no built-in app relay URL; the host app must provide a provider and, when using an app relay, a transport endpoint.
 
-For the common case, configure one `llm` object. It unifies the provider instance, relay transport, credentials, and role models.
+For the common case, configure one `llm` object and optional `embedding`/`media` objects. Providers own request behavior. Transports own routing, relay URLs, model connections, request credentials, and usage metadata.
 
 ```ts
 import {
@@ -24,13 +24,25 @@ import { z } from 'zod'
 cogCore.configure({
 	llm: {
 		provider: new OpenRouterProvider(),
-		baseUrl: '/ai',
-		apiKey: userOrRelayCredential,
+		transport: {
+			baseUrl: '/ai',
+			apiKey: userOrRelayCredential,
+		},
 		roles: {
 			chat: 'anthropic/claude-sonnet-4.6',
 			execute: 'openai/gpt-5.4-mini',
 			text: 'openai/gpt-5.4-mini',
 		},
+	},
+	embedding: {
+		baseUrl: '/ai',
+		apiKey: userOrRelayCredential,
+	},
+	media: {
+		generateImage: ({ prompt, width, height, signal }) => appMedia.generateImage({ prompt, width, height, signal }),
+		editImage: ({ prompt, imageUrl, width, height, signal }) => appMedia.editImage({ prompt, imageUrl, width, height, signal }),
+		removeBackground: ({ imageUrl, signal }) => appMedia.removeBackground({ imageUrl, signal }),
+		searchImages: ({ query, source, signal }) => appMedia.searchImages({ query, source, signal }),
 	},
 })
 
@@ -86,13 +98,15 @@ console.log(reply.resultText)
 
 `Chatbox` is the default React chat UI. It is optional. The runtime API works without React through `onUpdate`, `onStream`, `sendUserMessage`, `stop`, and `clear`.
 
-## 2. LLM Config: Simple to Advanced
+## 2. Runtime Config: Simple to Advanced
 
-CogCore treats model role, provider, and transport settings as one `llm` concept.
+CogCore separates model generation, retrieval embeddings, and media services. There is intentionally no default app AI service endpoint inside the package.
 
 - Role: what the model is used for, such as `chat`, `execute`, or `text`.
-- Provider: the code object that performs model requests.
-- Transport: where and how a role reaches the provider, including relay URL, credentials, active model, and metadata.
+- Provider: the code object that performs model requests for a provider protocol.
+- Transport: routing configuration, including relay URL, active model, request credential, and metadata.
+- Embedding: retrieval configuration or callback used by `Retrieval` and related search helpers.
+- Media: optional callbacks used by media-capable agents.
 
 Most applications use one provider instance, one relay endpoint, and three role models:
 
@@ -100,13 +114,29 @@ Most applications use one provider instance, one relay endpoint, and three role 
 cogCore.configure({
 	llm: {
 		provider: new OpenRouterProvider(),
-		baseUrl: '/ai',
-		apiKey,
+		transport: { baseUrl: '/ai', apiKey },
 		roles: {
 			chat: 'anthropic/claude-sonnet-4.6',
 			execute: 'openai/gpt-5.4-mini',
 			text: 'openai/gpt-5.4-mini',
 		},
+	},
+	embedding: {
+		baseUrl: '/ai',
+		apiKey,
+	},
+})
+```
+
+If `OpenRouterProvider` has an `apiKey` and no transport `baseUrl`, it calls OpenRouter directly. If the active transport has `baseUrl`, the provider sends the relay request shape to that endpoint. In other words: provider chooses request format; transport chooses where the request goes.
+
+Direct OpenRouter setup is just the provider credential with no transport endpoint:
+
+```ts
+cogCore.configure({
+	llm: {
+		provider: new OpenRouterProvider({ apiKey }),
+		roles,
 	},
 })
 ```
@@ -116,14 +146,13 @@ Override a role when it needs a different provider route label, relay, credentia
 ```ts
 cogCore.configure({
 	llm: {
-		provider: new CompanyProvider(),
-		baseUrl: '/ai',
-		apiKey,
+		provider: new CompanyProvider({ apiKey }),
+		transport: { baseUrl: '/ai' },
 		roles: {
 			chat: 'company-large-chat',
 			execute: {
 				model: 'company-code-execute',
-				baseUrl: '/ai/execute',
+				transport: { baseUrl: '/ai/execute' },
 			},
 			text: {
 				provider: 'company-fast-route',
@@ -140,12 +169,15 @@ cogCore.configure({
 			},
 		},
 	},
+	embedding: {
+		embed: async ({ model, contents, inputType, signal }) => {
+			return await companyEmbeddings.embed({ model, contents, inputType, signal })
+		},
+	},
 })
 ```
 
-CogCore intentionally has one runtime LLM configuration shape. Use `llm` for both the shortest common setup and advanced per-role overrides, so users do not have to learn separate model, provider, and transport concepts first and then migrate later.
-
-Provider support currently centers on `OpenRouterProvider` and OpenRouter-compatible relay requests. Host applications own credential handling, relay policy, authorization, billing, and model selection. The provider boundary is intentionally small so additional providers can be added without changing agent, worker, tool, or code-execution APIs.
+Provider support currently centers on `OpenRouterProvider`, direct OpenRouter requests, and OpenRouter-compatible relay requests. Host applications own credential handling, relay policy, authorization, billing, and model selection. The provider boundary is intentionally small so additional providers can be added without changing agent, worker, tool, retrieval, or code-execution APIs.
 
 Agent constructors accept an optional `LLM` instance through `llm`. They do not accept provider, transport, or raw model arguments. In the common path, omit `llm`: `ChatAgent` uses the configured `chat` role, `WorkerAgent` and `CodeAgent` use `execute`, and internal text helpers use `text`. Pass `new LLM('chat' | 'execute' | 'text')` or `new LLM(model, systemPrompt, options)` only when a host needs a bespoke instance.
 
@@ -453,7 +485,7 @@ Add an app-local script. The host app owns its API entry files and generated spe
 ```json
 {
   "scripts": {
-    "build:api-specs": "cog-core build-api-specs --root .. --entry slide-addin/src/agents/slideAgent.api.ts --outDir slide-addin/src/generated/api-specs"
+    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/slides.api.ts --outDir src/generated/api-specs"
   }
 }
 ```
@@ -469,7 +501,7 @@ For multiple entries:
 ```json
 {
   "scripts": {
-    "build:api-specs": "cog-core build-api-specs --root .. --entry web-app/src/automation/frameAgent.api.ts --entry web-app/src/plugin/pluginAgent.api.ts --outDir web-app/src/generated/api-specs"
+    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/slides.api.ts --entry src/agents/assets.api.ts --outDir src/generated/api-specs"
   }
 }
 ```
@@ -531,9 +563,43 @@ if (agent.canRestoreLatestUserTurnSnapshot()) {
 }
 ```
 
-Use `media` and `search` only when the product has a reason to expose media or web research tools.
+Use `media` and `search` only when the product has a reason to expose media or web research tools. `media: true` uses the callbacks registered through `cogCore.configure({ media })`; without those callbacks, no media tools are registered.
 
-## 13. Minimal Testing Advice
+## 13. Media Configuration
+
+CogCore does not import product media services. Instead, the app provides optional callbacks:
+
+```ts
+cogCore.configure({
+	llm: {
+		provider: new OpenRouterProvider(),
+		transport: { baseUrl: '/ai', apiKey },
+		roles,
+	},
+	embedding: {
+		baseUrl: '/ai',
+		apiKey,
+	},
+	media: {
+		generateImage: async ({ prompt, width, height, signal }) => {
+			return await imageService.generate({ prompt, width, height, signal })
+		},
+		editImage: async ({ prompt, imageUrl, width, height, signal }) => {
+			return await imageService.edit({ prompt, imageUrl, width, height, signal })
+		},
+		removeBackground: async ({ imageUrl, signal }) => {
+			return await imageService.removeBackground({ imageUrl, signal })
+		},
+		searchImages: async ({ query, source, signal }) => {
+			return await stockSearch.findImages({ query, source, signal })
+		},
+	},
+})
+```
+
+Each media field is optional. `MediaAgent` registers only the tools backed by configured callbacks, so small host apps can expose image search without image generation, or generation without background removal.
+
+## 14. Minimal Testing Advice
 
 A full testing chapter is not necessary for onboarding, but agent apps should use fake providers in unit tests. Do not hit real model services from normal tests.
 
@@ -559,3 +625,4 @@ class TestProvider extends Provider {
 ```
 
 For most app tests, focus on tool callback behavior, worker return validation, generated code verification, and API-spec generation.
+

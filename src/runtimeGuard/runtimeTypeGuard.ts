@@ -6,7 +6,7 @@ import {
 	type ApiSpecJson,
 	type ApiSpecLoader,
 } from '../agents/apiSpecRegistry'
-import { formatNumberedIssueList, toValidationInputPreview } from '../../../shared/sandbox/validationDiagnostics'
+import { formatNumberedIssueList, toValidationInputPreview } from '../validation/validationDiagnostics'
 import type {
 	GuardCacheEntry,
 	RootSelector,

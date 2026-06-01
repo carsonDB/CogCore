@@ -1,16 +1,16 @@
 export {
 	buildSchemaCoverageProbe,
 	type SchemaCoverageMaterializer,
-} from '@shared/sandbox/schemaCoverage'
+} from './schemaCoverage'
 export {
 	buildValidationError,
 	parseSchemaWithPosition,
-} from '@shared/sandbox/validationErrors'
+} from './validationErrors'
 export {
 	createSchemaProxy,
 	type CreateSchemaProxyOptions,
-} from '@shared/sandbox/zodSchemaProxy'
+} from './zodSchemaProxy'
 export {
 	formatNumberedIssueList,
 	toValidationInputPreview,
-} from '@shared/sandbox/validationDiagnostics'
+} from './validationDiagnostics'

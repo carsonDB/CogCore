@@ -1,18 +1,14 @@
 import { cloneDeep, isEqual } from "lodash";
 import { z } from 'zod';
-import { AI_URL } from "../../../shared/shared-services";
-import { Fetch, logger } from "../../../shared/shared-utils";
-import { blobToDataUrl } from "../../../shared/visionUtils";
-import { zodToJSONSchema } from '../../../shared/zodUtils';
+import { zodToJSONSchema } from './zodUtils';
 import type { AgentBase } from './agent'
 import { parseJsonWithRepair } from './jsonUtils'
 import { getAgentRoleModel, getAgentRoleTransport, isAgentModelRole, type AgentModelRole } from './modelRoles'
 import { countEstimatedTokens } from './tokenUtils'
 
 const MAX_INPUT_TOKENS = 10000
+const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
-
-export type EmbeddingInput = { type: 'text', text: string } | { type: 'image_url', image_url: string } | { type: 'image_base64', image_base64: string }
 
 export type OpenAIContent = (
     { type: 'text', text: string } |
@@ -129,6 +125,37 @@ export type OpenRouterToolChoice =
         }
     }
 
+async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+    if (!signal) {
+        await new Promise(resolve => setTimeout(resolve, ms))
+        return
+    }
+    if (signal.aborted) throw createAbortError()
+    await new Promise<void>((resolve, reject) => {
+        const timeoutId = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort)
+            resolve()
+        }, ms)
+        const onAbort = () => {
+            clearTimeout(timeoutId)
+            signal.removeEventListener('abort', onAbort)
+            reject(createAbortError())
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+    })
+}
+
+async function fetchWithRetry(url: string, options?: RequestInit, retryCount = 0): Promise<Response> {
+    if (options?.signal?.aborted) throw createAbortError()
+    const response = await fetch(url, options)
+    if (![429, 500, 502, 503, 504].includes(response.status)) return response
+
+    const waitTime = Math.min(1000 * Math.pow(2, retryCount), 60000)
+    console.warn(`LLM request returned ${response.status}; retrying in ${waitTime / 1000}s.`)
+    await waitWithAbort(waitTime, options?.signal ?? undefined)
+    return await fetchWithRetry(url, options, retryCount + 1)
+}
+
 type AIServiceChatRequestBodyBase = {
     model: string
     messages: OpenAIMessage[]
@@ -145,26 +172,11 @@ type AIServiceChatRequestBody = AIServiceChatRequestBodyBase & {
     reasoning?: OpenRouterReasoningConfig
 }
 
-type AIServiceEmbeddingRequestBody = {
-    service: 'embedding'
-    model: RETRIEVAL_MODELS
-    input_type: 'document' | 'query'
-} & (
-    { input: string[] }
-    | { inputs: Array<{ content: EmbeddingInput[] }> }
-)
-
-type AIServiceEditImageRequestBody = {
-    service: 'edit-image'
-    prompt: string
-    image_url?: string
-    size?: { width: number, height: number }
+type OpenRouterDirectChatRequestBody = AIServiceChatRequestBodyBase & {
+    reasoning?: OpenRouterReasoningConfig
 }
 
-export type AIServiceRequestBody =
-    | AIServiceChatRequestBody
-    | AIServiceEmbeddingRequestBody
-    | AIServiceEditImageRequestBody
+export type AIServiceRequestBody = AIServiceChatRequestBody
 
 export type ProviderChatCompletionRequest = {
     connection: LLMConnectionConfig
@@ -183,24 +195,63 @@ export abstract class Provider {
     abstract chatCompletion(request: ProviderChatCompletionRequest): Promise<Response>
 }
 
+export type OpenRouterProviderConfig = {
+    apiKey?: string
+}
+
 export class OpenRouterProvider extends Provider {
     readonly id = 'openrouter'
+    readonly apiKey?: string
+
+    constructor(config: OpenRouterProviderConfig = {}) {
+        super()
+        const apiKey = String(config.apiKey ?? '').trim()
+        if (apiKey) this.apiKey = apiKey
+    }
 
     async chatCompletion(request: ProviderChatCompletionRequest): Promise<Response> {
+        const endpoint = resolveChatRequestUrl(request.transport)
+        const apiKey = request.connection.apiKey ?? this.apiKey
+        const isDirectOpenRouter = endpoint === OPENROUTER_CHAT_COMPLETIONS_URL
+        if (isDirectOpenRouter && !apiKey) {
+            throw new Error('OpenRouterProvider requires an apiKey for direct OpenRouter requests.')
+        }
+        if (isDirectOpenRouter) {
+            const requestBody: OpenRouterDirectChatRequestBody = {
+                model: request.connection.model,
+                max_tokens: request.maxTokens,
+                messages: request.messages,
+                ...(request.tools ? { tools: request.tools } : {}),
+                ...(request.toolChoice ? { tool_choice: request.toolChoice } : {}),
+                stream: request.stream,
+                ...(request.reasoning ? { reasoning: request.reasoning } : {}),
+            }
+            return await fetchWithRetry(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${apiKey}`,
+                },
+                body: JSON.stringify(requestBody),
+                signal: request.signal,
+            })
+        }
+
         const requestBody: AIServiceChatRequestBody = {
             service: 'llm',
             provider: request.connection.provider,
             model: request.connection.model,
             max_tokens: request.maxTokens,
             messages: request.messages,
-            ...(request.connection.apiKey ? { apiKey: request.connection.apiKey } : {}),
+            ...(apiKey ? { apiKey } : {}),
             ...(request.tools ? { tools: request.tools } : {}),
             ...(request.toolChoice ? { tool_choice: request.toolChoice } : {}),
             stream: request.stream,
             ...(request.reasoning ? { reasoning: request.reasoning } : {}),
         }
-        return await Fetch(resolveChatRequestUrl(request.transport), {
+        return await fetchWithRetry(endpoint, {
             method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(requestBody),
             signal: request.signal,
         })
@@ -370,9 +421,9 @@ function normalizeTransportConfig(transport: LLMTransportConfig | undefined): LL
 }
 
 function resolveChatRequestUrl(transport: LLMTransportConfig | undefined): string {
-    return typeof transport?.baseUrl === 'string' && transport.baseUrl.trim().length > 0
-        ? transport.baseUrl.trim()
-        : AI_URL
+    const baseUrl = typeof transport?.baseUrl === 'string' ? transport.baseUrl.trim() : ''
+    if (baseUrl) return baseUrl
+    return OPENROUTER_CHAT_COMPLETIONS_URL
 }
 
 function resolveActiveLlmConfig(
@@ -574,111 +625,6 @@ function createAbortError() {
     error.name = 'AbortError'
     return error
 }
-
-type RETRIEVAL_MODELS = "voyage-multimodal-3" | "voyage-3.5"
-
-export class Retrieval {
-    model: RETRIEVAL_MODELS
-    multiModal: boolean
-    cacheEmbedding: boolean
-    caches: { [key: string]: number[] } = {}
-
-    constructor(model: RETRIEVAL_MODELS, cacheEmbedding = false) {
-        this.model = model
-        this.multiModal = model.includes('multimodal')
-        this.cacheEmbedding = cacheEmbedding
-    }
-
-    async #fetchEmbedding(contents: EmbeddingInput[], inputType: 'document' | 'query' = 'query', options?: { signal?: AbortSignal }) {
-        const requestBody: AIServiceEmbeddingRequestBody = this.multiModal ?
-            {
-                service: 'embedding',
-                inputs: contents.map(c => ({ content: [c] })),
-                model: this.model,
-                input_type: inputType,
-            } :
-            {
-                service: 'embedding',
-                input: contents.map(c => {
-                    if (c.type !== 'text') throw new Error('Non-text input for non-multimodal model');
-                    return c.text;
-                }),
-                model: this.model,
-                input_type: inputType,
-            }
-        const response = await Fetch(AI_URL, {
-            method: 'POST',
-            signal: options?.signal,
-            body: JSON.stringify(requestBody)
-        })
-        interface Embedding { object: string, embedding: number[], index: number }
-        interface EmbeddingsResponse { object: string, data: Embedding[], model: string, usage: { total_tokens: number } }
-        const { data }: EmbeddingsResponse = await parseJsonResponseWithRepair<EmbeddingsResponse>(response, 'Embedding response');
-        return data.map(d => d.embedding)
-    }
-
-    async getEmbedding(inputs: EmbeddingInput[], inputType: 'document' | 'query' = 'query', options?: { signal?: AbortSignal }) {
-        // Separate inputs into cached and uncached
-        const toFetch: { input: EmbeddingInput, index: number }[] = [];
-        const embeddings: number[][] = new Array(inputs.length);
-
-        // Check cache for existing embeddings
-        inputs.forEach((input, index) => {
-            const key = getCacheKey(input);
-            if (this.caches[key]) {
-                embeddings[index] = this.caches[key];
-            } else {
-                toFetch.push({ input, index });
-            }
-        });
-
-        // Fetch embeddings for uncached inputs
-        if (toFetch.length > 0) {
-            const newEmbeddings = await this.#fetchEmbedding(
-                toFetch.map(t => t.input),
-                inputType,
-                options,
-            );
-
-            // Store new embeddings in cache and result array
-            newEmbeddings.forEach((embedding, i) => {
-                const { input, index } = toFetch[i];
-                embeddings[index] = embedding;
-
-                if (this.cacheEmbedding) {
-                    const key = getCacheKey(input);
-                    this.caches[key] = embedding;
-                }
-            });
-        }
-
-        return embeddings;
-    }
-
-    // Helper function to calculate cosine similarity
-    cosineSimilarity(a: number[], b: number[]): number {
-        const dotProduct = a.reduce((sum, val, i) => sum + val * b[i], 0)
-        const magnitudeA = Math.sqrt(a.reduce((sum, val) => sum + val * val, 0))
-        const magnitudeB = Math.sqrt(b.reduce((sum, val) => sum + val * val, 0))
-        return dotProduct / (magnitudeA * magnitudeB)
-    }
-
-    async retrieve(content: string, options: EmbeddingInput[], requestOptions?: { signal?: AbortSignal }) {
-        let optionEmbeddings = await this.getEmbedding(options, 'document', requestOptions);
-        const [contentEmbedding] = await this.getEmbedding([{ type: 'text', text: content }], 'query', requestOptions);
-        const scores = optionEmbeddings.map(e => this.cosineSimilarity(contentEmbedding, e));
-        const bestIndex = scores.indexOf(Math.max(...scores));
-        return { bestIndex, scores };
-    }
-}
-
-function getCacheKey(input: EmbeddingInput) {
-    switch (input.type) {
-        case 'text': return `text:${input.text}`;
-        case 'image_url': return `image_url:${input.image_url}`;
-        case 'image_base64': return `image_base64:${input.image_base64.slice(0, 100)}`;
-    }
-};
 
 export type OpenAIMessage =
     | { role: 'system', content: string }
@@ -1156,7 +1102,7 @@ abstract class LLMBase<T> {
                         }
                     } catch (e) {
                         // Skip invalid JSON lines
-                        logger.error('Failed to parse stream line:', line, e);
+                        console.error('Failed to parse stream line:', line, e);
                     }
                 }
             }
@@ -1224,7 +1170,7 @@ abstract class LLMBase<T> {
                     this.stats.totalCost += cost
                 }
                 else {
-                    logger.warn('Cost information not available in response; totalCost may be inaccurate.')
+                    console.warn('Cost information not available in response; totalCost may be inaccurate.')
                 }
             }
             const hasAssistantText = textContent.length > 0
@@ -1433,7 +1379,7 @@ abstract class LLMBase<T> {
                 if (!shouldContinue) {
                     if (maxTokensInfo) {
                         maxTokensInfo.partialChars = textContent.length
-                        logger.warn(
+                        console.warn(
                             `LLM response hit max_tokens (finish_reason=${maxTokensInfo.finishReason}); returning partial content.`
                         )
                     }
@@ -1441,7 +1387,7 @@ abstract class LLMBase<T> {
                     break
                 }
 
-                logger.warn(
+                console.warn(
                     `LLM response hit max_tokens (finish_reason=${maxTokensInfo!.finishReason}); requesting continuation ${continuationAttempt + 1}/${this.maxContinuationAttempts}.`
                 )
 
@@ -1657,104 +1603,5 @@ export type LLMTool = {
     description: string
     parameters: z.ZodType<any>
     callback: (args: any, context: LLMToolCallbackContext) => Promise<any> | any
-}
-
-export async function editImage(
-    prompt: string,
-    options: {
-        data?: object,
-        imageUrl?: string,
-        size?: { width: number, height: number },
-        forTest?: boolean,
-        signal?: AbortSignal,
-    },
-) {
-    if (!options.imageUrl && !options.size) {
-        throw new Error('editImage requires either imageUrl or size')
-    }
-    if (options.forTest) {
-        logger.warn('editImage for test mode')
-        const testImageURL = `https://picsum.photos/200/300`
-        const blob = await (await fetch(testImageURL)).blob()
-        return await blobToDataUrl(blob)
-    }
-
-    const system = `Return the edited image.`
-    const questionText = `${system}\n\n${prompt};\n${JSON.stringify(options.data ?? {}, null, 2)}`
-    const body: AIServiceEditImageRequestBody = {
-        service: 'edit-image',
-        prompt: questionText,
-    }
-
-    if (options.imageUrl) body.image_url = await publicImageURL(options.imageUrl)
-    if (options.size) body.size = options.size
-
-    const response = await Fetch(AI_URL, {
-        method: 'POST',
-        signal: options.signal,
-        body: JSON.stringify(body)
-    })
-
-    const { status, output }: { status: string, output: string } = await parseJsonResponseWithRepair(response, 'Edit-image response')
-    if (status !== 'succeeded' || output.length <= 0) {
-        throw new Error('Prediction failed')
-    }
-    logger.record('edit-image', { prompt, data: options.data, imageUrl: options.imageUrl, size: options.size, output })
-    return output
-}
-
-async function publicImageURL(url: string | Blob) {
-    if (url instanceof Blob) {
-        return publicBlobURL(url)
-    }
-    // If it's already a base64 URL or a public URL, return directly
-    if (url.startsWith('data:') || url.startsWith('http')) {
-        return url;
-    }
-
-    // If it's a blob URL, convert to base64
-    if (url.startsWith('blob:')) {
-        return new Promise<string>((resolve, reject) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-
-                const ctx = canvas.getContext('2d');
-                if (!ctx) {
-                    reject(new Error('Failed to get canvas context'));
-                    return;
-                }
-
-                ctx.drawImage(img, 0, 0);
-                try {
-                    const base64 = canvas.toDataURL('image/png');
-                    resolve(base64);
-                } catch (e) {
-                    reject(e);
-                }
-            };
-
-            img.onerror = () => reject(new Error('Failed to load image'));
-            img.src = url;
-        });
-    }
-
-    // For any other type of URL, try to fetch and convert to base64
-    return fetch(url)
-        .then(response => response.blob())
-        .then(publicBlobURL);
-}
-
-async function publicBlobURL(blob: Blob) {
-    return new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-    });
 }
 

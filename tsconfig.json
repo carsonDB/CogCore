@@ -24,12 +24,7 @@
       "node",
       "react",
       "react-dom"
-    ],
-    "paths": {
-      "@shared/*": [
-        "../shared/*"
-      ]
-    }
+    ]
   },
   "include": [
     "src"
