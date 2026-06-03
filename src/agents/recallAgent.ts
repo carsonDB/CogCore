@@ -1,13 +1,12 @@
-import { LLM } from './llm'
 import { z } from 'zod'
 
-import { AgentBase, formatInstructionWithContext } from './agent'
+import { AgentBase, formatInstructionWithContext, type AgentConfig } from './agent'
 import { WorkerAgent } from './workerAgent'
 import type { ChatAgent } from './chatAgent'
 import type { ChatMessage, ToolState } from './chatTypes'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
 
-type RecallAgentConfig = {
+type RecallAgentConfig = Pick<AgentConfig, 'cog' | 'session' | 'llm'> & {
 	historyMessages: ChatMessage[]
 	systemPrompt?: string
 }
@@ -161,7 +160,9 @@ export class RecallAgent extends WorkerAgent {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 
 		super({
-			llm: new LLM('text'),
+			llm: args.llm ?? args.cog?.llm('text'),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt,
 			persistence: false,
 			media: false,
@@ -235,7 +236,7 @@ export function registerRecallTool(agent: ChatAgent): void {
 			instruction: z.string().min(1, 'instruction is required'),
 			context: z.string().min(1, 'context must be non-empty').optional(),
 		}),
-		callback: async ({ instruction, context }, { setToolState, setSubAgent }) => {
+		callback: async ({ instruction, context }, { setToolState, subAgent }) => {
 			const recallInstruction = String(instruction ?? '').trim()
 			const recallContext = String(context ?? '').trim() || undefined
 			const priorHistory = getPriorHistoryMessages(agent.messages)
@@ -254,10 +255,9 @@ export function registerRecallTool(agent: ChatAgent): void {
 
 			setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
 
-			const recallAgent = new RecallAgent({
+			const recallAgent = subAgent(RecallAgent, {
 				historyMessages: priorHistory,
 			})
-			setSubAgent?.({ agent: recallAgent, label: 'Recall Agent' })
 
 			const offUpdate = recallAgent.onUpdate((messages) => {
 				buildRecallToolStateFromMessages(messages, setToolState)

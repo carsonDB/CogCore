@@ -27,6 +27,7 @@ type WorkerAgentToolContext = {
 	stopSignal: AbortSignal
 	setToolState: (state?: ToolState | null) => void
 	setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
+	subAgent: import('./agent').SubAgentHelper
 }
 
 export type WorkerAgentReturnCallbackResult = {
@@ -90,7 +91,7 @@ export class WorkerAgent extends AgentBase {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 		super({
 			...args,
-			llm: args.llm ?? new LLM('execute'),
+			llm: args.llm ?? args.cog?.llm('execute'),
 			systemPrompt,
 			persistence: args.persistence ?? false,
 		})
@@ -292,7 +293,10 @@ export class WorkerAgent extends AgentBase {
 		const normalizedInstruction = this.normalizeInstructionForSkills(instruction)
 		if (!normalizedInstruction) return
 		try {
-			const distillAgent = new InternalDistillAgent()
+			const distillAgent = new InternalDistillAgent({
+				cog: this.cog,
+				session: this.session,
+			})
 			const items = await distillAgent.distill({
 				agentType: skillConfig.agentType,
 				entryPoint: this.resolveSkillEntryPoint(),
@@ -315,9 +319,11 @@ export class WorkerAgent extends AgentBase {
 }
 
 class InternalDistillAgent extends WorkerAgent {
-	constructor() {
+	constructor(args: Pick<AgentConfig, 'cog' | 'session'> = {}) {
 		super({
-			llm: new LLM('text'),
+			llm: args.cog?.llm('text'),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt: DISTILL_AGENT_SYSTEM_PROMPT,
 			persistence: false,
 			media: false,

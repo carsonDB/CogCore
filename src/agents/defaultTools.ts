@@ -2,8 +2,6 @@ import { z } from 'zod'
 
 import type { AgentBase, AgentBackend } from './agent'
 import type { ChatMessage, PlanStep, ToolState } from './chatTypes'
-import { LLM } from './llm'
-import { getConfiguredMedia } from './mediaConfig'
 
 type PlanningAgent = AgentBase & {
 	updatePlanState: (planSteps?: PlanStep[], currentPlanStep?: number) => void
@@ -70,7 +68,7 @@ function buildResearchToolStateFromMessages(messages: ChatMessage[], setToolStat
 }
 
 export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, args?: { media?: boolean; search?: boolean }): void {
-	const media = args?.media ? getConfiguredMedia() : undefined
+	const media = args?.media ? agent.cog?.media : undefined
 	const search = Boolean(args?.search)
 
 	if (search) {
@@ -85,14 +83,13 @@ export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, a
 				instruction: z.string().min(1, 'instruction is required'),
 				context: z.string().min(1, 'context must be non-empty').optional(),
 			}),
-			callback: async ({ instruction, context }, { setToolState, setSubAgent }) => {
+			callback: async ({ instruction, context }, { setToolState, subAgent }) => {
 				const researchInstruction = String(instruction ?? '').trim()
 				const researchContext = String(context ?? '').trim() || undefined
 				setToolState({ forUser: 'Delegating to Research Agent...', path: ['researchAgent'] })
 
 				const { ResearchAgent, buildResearchAgentInstruction } = await import('./researchAgent')
-				const researchAgent = new ResearchAgent({})
-				setSubAgent?.({ agent: researchAgent, label: 'Research Agent' })
+				const researchAgent = subAgent(ResearchAgent, {})
 
 				const offUpdate = researchAgent.onUpdate((messages) => {
 					buildResearchToolStateFromMessages(messages, setToolState)
@@ -133,22 +130,16 @@ export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, a
 				instruction: z.string().min(1, 'instruction is required'),
 				context: z.string().min(1, 'context must be non-empty').optional(),
 			}),
-			callback: async ({ instruction, context }, { setToolState, setSubAgent }) => {
+			callback: async ({ instruction, context }, { setToolState, subAgent }) => {
 				const mediaInstruction = String(instruction ?? '').trim()
 				const mediaContext = String(context ?? '').trim() || undefined
 				setToolState({ forUser: 'Delegating to Media Agent...', path: ['mediaAgent'] })
 
 				const { MediaAgent, buildMediaAgentInstruction, getLatestMediaAgentToolResult } = await import('./mediaAgent')
-				const mediaAgent = new MediaAgent({
-					llm: new LLM(agent.llm.model, '', {
-						reasoning: agent.llm.reasoning || undefined,
-						maxTokens: agent.llm.maxTokens,
-						transport: agent.llm.transportConfig,
-					}),
+				const mediaAgent = subAgent(MediaAgent, {
 					assetBackend: backend,
 					media,
 				})
-				setSubAgent?.({ agent: mediaAgent, label: 'Media Agent' })
 
 				const offUpdate = mediaAgent.onUpdate((messages) => {
 					const latestTool = getLatestMediaAgentToolResult(messages)

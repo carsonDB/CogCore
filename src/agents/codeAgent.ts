@@ -7,7 +7,8 @@ import type {
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerExecutionErrorDetails,
 } from '../sandbox/sandboxTypes'
-import { type AgentAssetStore } from './agent'
+import { type AgentAssetStore, type AgentSession } from './agent'
+import type { CogCore } from '../setup'
 import { ApiAgent, type ApiAgentExtendGraph } from './apiAgent'
 import type { AgentBudgetDecision } from './agentBudget'
 import type { ApiSpecJson, ApiSpecLoader } from './apiSpecRegistry'
@@ -36,6 +37,8 @@ export type CodeAgentApiConfig = {
 
 export type CodeAgentConfig = {
 	api: CodeAgentApiConfig
+	cog?: CogCore
+	session?: AgentSession
 	llm?: LLM
 	systemPrompt?: string
 	debug?: boolean
@@ -234,6 +237,8 @@ export class CodeAgent extends WorkerAgent {
 
 		super({
 			llm: args.llm,
+			cog: args.cog,
+			session: args.session,
 			systemPrompt,
 			persistence: args.persistence ?? false,
 			assetStore: args.assetStore,
@@ -294,7 +299,7 @@ export class CodeAgent extends WorkerAgent {
 			parameters: z.object({
 				question: z.string().trim().min(1, 'question must be non-empty'),
 			}).strict(),
-			callback: async ({ question }, { setSubAgent }) => {
+			callback: async ({ question }, { subAgent }) => {
 				const normalizedQuestion = normalizeApiQuestion(question)
 				const promptArgs = {
 					question: normalizedQuestion,
@@ -306,8 +311,10 @@ export class CodeAgent extends WorkerAgent {
 					entryPoint: this.api.entryPoint,
 					apiSpec: this.api.apiSpec,
 					extendGraph,
+					cog: this.cog,
+					session: this.session,
 				})
-				setSubAgent({ agent: specificationAgent, label: 'API Agent' })
+				subAgent?.create({ agent: () => specificationAgent })
 				specificationAgent.clear()
 				const prompt = buildApiAgentPrompt(promptArgs)
 				const { resultText } = await specificationAgent.sendInstruction(prompt)

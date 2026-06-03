@@ -1,7 +1,7 @@
-import { LLM } from './llm'
 import { z } from 'zod'
 
 import { type AgentInstructionContext } from './agent'
+import type { AgentConfig } from './agent'
 import { WorkerAgent } from './workerAgent'
 import type { ChatMessage, ToolAIResult } from './chatTypes'
 import { APIGraph, type APIGraphNode, type APIGraphNodeKind, type APIGraphRelationship } from './API'
@@ -746,23 +746,28 @@ export class ApiAgent extends WorkerAgent {
 	#initialContextBriefPromise?: Promise<string | undefined>
 	#lastInstruction = ''
 
-	static async create(args: { entryPoint: string; extendGraph?: ApiAgentExtendGraph; apiSpec?: ApiSpecJson | ApiSpecLoader }) {
+	static async create(args: { entryPoint: string; extendGraph?: ApiAgentExtendGraph; apiSpec?: ApiSpecJson | ApiSpecLoader } & Pick<AgentConfig, 'cog' | 'session' | 'llm'>) {
 		const { graph, globals, entryPoint: graphEntryPoint } = await loadApiGraph(args.entryPoint, args.extendGraph, args.apiSpec)
 		return new ApiAgent({
 			entryPoint: graphEntryPoint,
 			graph,
 			globals,
 			systemPrompt: buildApiAgentSystemPrompt({ globals }),
+			cog: args.cog,
+			session: args.session,
+			llm: args.llm,
 		})
 	}
 
-	private constructor(args: { entryPoint: string; graph: APIGraph; globals?: ApiGraphGlobal[]; systemPrompt?: string }) {
+	private constructor(args: { entryPoint: string; graph: APIGraph; globals?: ApiGraphGlobal[]; systemPrompt?: string } & Pick<AgentConfig, 'cog' | 'session' | 'llm'>) {
 		const entryPoint = String(args.entryPoint ?? '').trim()
 		if (!entryPoint) throw new Error('ApiAgent: entryPoint is required')
 		const systemPrompt = args.systemPrompt ?? buildApiAgentSystemPrompt({})
 
 		super({
-			llm: new LLM('text'),
+			llm: args.llm ?? args.cog?.llm('text'),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt,
 			media: false,
 			debug: true,

@@ -31,17 +31,14 @@ export type CogCoreMediaConfig = {
 	}) => Promise<MediaImageResult[]> | MediaImageResult[]
 }
 
-let configuredMedia: CogCoreMediaConfig | undefined
-
 export function configureMedia(config?: CogCoreMediaConfig): CogCoreMediaConfig | undefined {
-	configuredMedia = config
-	return configuredMedia
+	void config
+	throw new Error('Global media configuration has been removed. Use createCogCore({ media, llm }) and pass { cog } to agents.')
 }
 
 export function getConfiguredMedia(): CogCoreMediaConfig | undefined {
-	return configuredMedia
+	return undefined
 }
 
 export function clearConfiguredMedia(): void {
-	configuredMedia = undefined
 }

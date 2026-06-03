@@ -5,7 +5,7 @@ import { AgentAssetStore } from '../agents/agent'
 import { ChatAgent } from '../agents/chatAgent'
 import { LLM, Provider, type ProviderChatCompletionRequest } from '../agents/llm'
 import { WorkerAgent } from '../agents/workerAgent'
-import { cogCore } from '../setup'
+import { createCogCore, cogCore, type CogCore } from '../setup'
 
 class DebugChatAgent extends ChatAgent {
 	attachSubAgent(callId: string, label: string, agent: ChatAgent) {
@@ -82,17 +82,21 @@ class ReturnToolProvider extends Provider {
 	}
 }
 
+function createTestCog(provider: Provider = new TestProvider()): CogCore {
+	return createCogCore({
+		llm: {
+			provider,
+			roles: {
+				chat: { provider: provider.id, model: 'test-chat' },
+				execute: { provider: provider.id, model: 'test-execute' },
+				text: { provider: provider.id, model: 'test-text' },
+			},
+		},
+	})
+}
+
 describe('ChatAgent.addTool', () => {
 	beforeEach(() => {
-		cogCore.configure({
-			llm: {
-				roles: {
-					chat: 'openai/gpt-5.4-mini',
-					execute: 'openai/gpt-5.4-mini',
-					text: 'openai/gpt-5.4-mini',
-				},
-			},
-		})
 		vi.clearAllMocks()
 	})
 
@@ -100,10 +104,14 @@ describe('ChatAgent.addTool', () => {
 		cogCore.reset()
 	})
 
-	it('defaults role providers from the configured Provider id', () => {
+	it('rejects legacy global configure with migration guidance', () => {
+		expect(() => cogCore.configure()).toThrow('createCogCore(config)')
+	})
+
+	it('requires explicit role providers instead of defaulting from the Provider id', () => {
 		const provider = new TestProvider()
 
-		const snapshot = cogCore.configure({
+		expect(() => createCogCore({
 			llm: {
 				provider,
 				roles: {
@@ -112,17 +120,13 @@ describe('ChatAgent.addTool', () => {
 					text: 'test-text',
 				},
 			},
-		})
-
-		expect(snapshot.models.chat.provider).toBe(provider.id)
-		expect(snapshot.models.execute.provider).toBe(provider.id)
-		expect(snapshot.models.text.provider).toBe(provider.id)
+		})).toThrow('LLM role "chat" requires an explicit provider and model object.')
 	})
 
 	it('configures role models and transports from one llm config', () => {
 		const provider = new TestProvider()
 
-		const snapshot = cogCore.configure({
+		const snapshot = createCogCore({
 			llm: {
 				provider,
 				transport: {
@@ -130,8 +134,12 @@ describe('ChatAgent.addTool', () => {
 					apiKey: 'test-key',
 				},
 				roles: {
-					chat: 'test-chat',
+					chat: {
+						provider: provider.id,
+						model: 'test-chat',
+					},
 					execute: {
+						provider: provider.id,
 						model: 'test-execute',
 						transport: { baseUrl: '/execute-ai' },
 					},
@@ -141,7 +149,7 @@ describe('ChatAgent.addTool', () => {
 					},
 				},
 			},
-		})
+		}).snapshot
 
 		expect(snapshot.provider).toBe(provider)
 		expect(snapshot.models.chat).toMatchObject({ provider: provider.id, model: 'test-chat' })
@@ -152,19 +160,124 @@ describe('ChatAgent.addTool', () => {
 		expect(snapshot.transports.text).toMatchObject({ baseUrl: '/ai', active: 'text' })
 	})
 
-	it('returns WorkerAgent return payload from sendInstruction', async () => {
-		cogCore.configure({
+	it('keeps two cog instances independent in one process', () => {
+		const providerA = new TestProvider()
+		const providerB = new TestProvider()
+		const first = createCogCore({
 			llm: {
-				provider: new ReturnToolProvider(),
+				provider: providerA,
 				roles: {
-					chat: 'test-chat',
-					execute: 'test-execute',
-					text: 'test-text',
+					chat: { provider: providerA.id, model: 'chat-a' },
+					execute: { provider: providerA.id, model: 'execute-a' },
+					text: { provider: providerA.id, model: 'text-a' },
 				},
 			},
 		})
+		const second = createCogCore({
+			llm: {
+				provider: providerB,
+				roles: {
+					chat: { provider: providerB.id, model: 'chat-b' },
+					execute: { provider: providerB.id, model: 'execute-b' },
+					text: { provider: providerB.id, model: 'text-b' },
+				},
+			},
+		})
+
+		expect(first.llm('execute').model).toBe('execute-a')
+		expect(second.llm('execute').model).toBe('execute-b')
+		expect(first.provider).toBe(providerA)
+		expect(second.provider).toBe(providerB)
+	})
+
+	it('requires cog for role-based agent creation unless an explicit llm is supplied', () => {
+		expect(() => new ChatAgent({ persistence: false })).toThrow('createCogCore(config)')
+		expect(() => new WorkerAgent({
+			llm: new LLM('explicit-model'),
+			persistence: false,
+		})).not.toThrow()
+	})
+
+	it('creates a root session with an asset store by default', () => {
+		const agent = new ChatAgent({
+			cog: createTestCog(),
+			persistence: false,
+		})
+
+		expect(agent.session.backend).toBe(agent.backend)
+		expect(agent.assetStore).toBeInstanceOf(AgentAssetStore)
+	})
+
+	it('subAgent inherits cog and session by default and supports explicit overrides', async () => {
+		const parentCog = createTestCog()
+		const childCog = createTestCog()
+		const overrideSession = new ChatAgent({
+			cog: parentCog,
+			namespace: 'override-session',
+			persistence: false,
+		}).session
+		const parent = new ChatAgent({
+			cog: parentCog,
+			persistence: false,
+		})
+		const seen: Array<{ cog?: CogCore; session: unknown }> = []
+
+		parent.addTool({
+			name: 'make_children',
+			description: 'Create child agents.',
+			parameters: z.object({}),
+			callback: async (_args, { subAgent }) => {
+				const inherited = subAgent(WorkerAgent, { persistence: false })
+				const overridden = subAgent(WorkerAgent, {
+					cog: childCog,
+					session: overrideSession,
+					persistence: false,
+				})
+				seen.push(
+					{ cog: inherited.cog, session: inherited.session },
+					{ cog: overridden.cog, session: overridden.session },
+				)
+				return { forUser: 'children created', forAI: { ok: true } }
+			},
+		})
+
+		const tool = parent.llm.tools.find((item) => item.name === 'make_children')
+		expect(tool).toBeTruthy()
+		await tool!.callback({ call_id: 'call-subagent' }, {
+			stopSignal: parent.stopController.signal,
+			setToolState: () => undefined,
+			setSubAgent: () => undefined,
+		})
+
+		expect(seen[0]).toEqual({ cog: parentCog, session: parent.session })
+		expect(seen[1]).toEqual({ cog: childCog, session: overrideSession })
+		expect(parent.getSubAgentTree('call-subagent').map(node => node.label)).toEqual(['WorkerAgent'])
+	})
+
+	it('keeps sendInstruction context as instruction context', async () => {
+		const agent = new WorkerAgent({
+			cog: createTestCog(),
+			persistence: false,
+		})
+		const nextMessageSpy = vi.spyOn(agent, 'nextMessage').mockResolvedValue({
+			resultText: 'ok',
+			usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+			info: undefined,
+		} as any)
+
+		await agent.sendInstruction('Do it', { context: 'Instruction-only context' })
+
+		expect(nextMessageSpy).toHaveBeenCalledWith(expect.objectContaining({
+			role: 'user',
+			instruction: 'Do it',
+			context: 'Instruction-only context',
+		}))
+	})
+
+	it('returns WorkerAgent return payload from sendInstruction', async () => {
+		const cog = createTestCog(new ReturnToolProvider())
 		const worker = new WorkerAgent({
-			llm: new LLM('test-execute'),
+			cog,
 			persistence: false,
 			systemPrompt: 'Return a structured result.',
 		})
@@ -213,6 +326,7 @@ describe('ChatAgent.addTool', () => {
 	it('overrides duplicate tool names and warns', async () => {
 		const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 		const agent = new ChatAgent({
+			cog: createTestCog(),
 			persistence: false,
 			debug: true,
 		})
@@ -248,6 +362,7 @@ describe('ChatAgent.addTool', () => {
 
 	it('adds attached asset names into user context when sending a message with images', async () => {
 		const agent = new ChatAgent({
+			cog: createTestCog(),
 			persistence: false,
 		})
 		vi.spyOn(agent as any, 'prepareImagesForModel').mockResolvedValue(['asset.png', 'folder/diagram.png'])
@@ -267,7 +382,7 @@ describe('ChatAgent.addTool', () => {
 		expect(nextMessageSpy).toHaveBeenCalledWith(expect.objectContaining({
 			role: 'user',
 			instruction: 'Review these assets',
-			context: 'Existing context\n\nAttached image assets (2):\n- asset.png\n- diagram.png',
+			context: expect.stringContaining('Existing context\n\nAttached image assets (2):\n- asset.png\n- diagram.png'),
 			images: ['asset.png', 'folder/diagram.png'],
 		}), options)
 	})
@@ -278,11 +393,13 @@ describe('ChatAgent.addTool', () => {
 			persistence: false,
 		})
 		const parent = new ChatAgent({
+			cog: createTestCog(),
 			namespace: 'parent-agent',
 			persistence: false,
 			assetStore: sharedAssetStore,
 		})
 		const child = new ChatAgent({
+			cog: createTestCog(),
 			namespace: 'child-agent',
 			persistence: false,
 			assetStore: sharedAssetStore,
@@ -302,9 +419,11 @@ describe('ChatAgent.addTool', () => {
 
 	it('preserves active subagent stats when stopping a run', () => {
 		const parent = new DebugChatAgent({
+			cog: createTestCog(),
 			persistence: false,
 		})
 		const child = new ChatAgent({
+			cog: createTestCog(),
 			persistence: false,
 		})
 		Object.assign(parent.stats, {

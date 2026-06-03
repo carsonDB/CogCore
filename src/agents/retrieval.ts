@@ -1,4 +1,5 @@
 import { requestEmbedding, type EmbeddingInputType } from './embeddingConfig'
+import type { CogCore } from '../setup'
 
 export type EmbeddingInput =
 	| { type: 'text', text: string }
@@ -12,11 +13,13 @@ export class Retrieval {
 	multiModal: boolean
 	cacheEmbedding: boolean
 	caches: { [key: string]: number[] } = {}
+	readonly cog?: CogCore
 
-	constructor(model: RETRIEVAL_MODELS, cacheEmbedding = false) {
+	constructor(model: RETRIEVAL_MODELS, cacheEmbedding = false, options?: { cog?: CogCore }) {
 		this.model = model
 		this.multiModal = model.includes('multimodal')
 		this.cacheEmbedding = cacheEmbedding
+		this.cog = options?.cog
 	}
 
 	async #fetchEmbedding(contents: EmbeddingInput[], inputType: EmbeddingInputType = 'query', options?: { signal?: AbortSignal }) {
@@ -26,7 +29,7 @@ export class Retrieval {
 			contents,
 			multiModal: this.multiModal,
 			signal: options?.signal,
-		})
+		}, this.cog?.embedding)
 	}
 
 	async getEmbedding(inputs: EmbeddingInput[], inputType: EmbeddingInputType = 'query', options?: { signal?: AbortSignal }) {

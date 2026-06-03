@@ -2,6 +2,7 @@ import { parseJsonWithRepair } from './jsonUtils'
 import type { EmbeddingInput, RETRIEVAL_MODELS } from './retrieval'
 
 export type EmbeddingInputType = 'document' | 'query'
+export type CogCoreEmbeddingProvider = 'openrouter' | 'voyage'
 
 export type CogCoreEmbeddingRequest = {
 	model: RETRIEVAL_MODELS | string
@@ -14,11 +15,14 @@ export type CogCoreEmbeddingRequest = {
 export type CogCoreEmbeddingConfig = {
 	embed?: (request: CogCoreEmbeddingRequest) => Promise<number[][]> | number[][]
 	baseUrl?: string
+	provider?: CogCoreEmbeddingProvider
+	model?: RETRIEVAL_MODELS | string
 	apiKey?: string
 }
 
 type AIServiceEmbeddingRequestBody = {
 	service: 'embedding'
+	provider: CogCoreEmbeddingProvider
 	model: RETRIEVAL_MODELS | string
 	input_type: EmbeddingInputType
 	apiKey?: string
@@ -27,34 +31,31 @@ type AIServiceEmbeddingRequestBody = {
 	| { inputs: Array<{ content: EmbeddingInput[] }> }
 )
 
-let configuredEmbedding: CogCoreEmbeddingConfig | undefined
-
 export function configureEmbedding(config: CogCoreEmbeddingConfig | undefined): CogCoreEmbeddingConfig | undefined {
-	configuredEmbedding = normalizeEmbeddingConfig(config)
-	return configuredEmbedding
+	void config
+	throw new Error('Global embedding configuration has been removed. Use createCogCore({ embedding, llm }) and pass { cog } to agents or Retrieval.')
 }
 
 export function getConfiguredEmbedding(): CogCoreEmbeddingConfig | undefined {
-	return configuredEmbedding
+	return undefined
 }
 
 export function clearConfiguredEmbedding(): void {
-	configuredEmbedding = undefined
 }
 
-export async function requestEmbedding(request: CogCoreEmbeddingRequest): Promise<number[][]> {
-	const embedding = getConfiguredEmbedding()
+export async function requestEmbedding(request: CogCoreEmbeddingRequest, config?: CogCoreEmbeddingConfig): Promise<number[][]> {
+	const embedding = normalizeEmbeddingConfig(config)
 	if (!embedding) {
-		throw new Error('Embedding is not configured. Call cogCore.configure({ embedding }) before using Retrieval.')
+		throw new Error('Embedding is not configured. Create a local runtime with createCogCore({ embedding, llm }) and pass it to the caller.')
 	}
 	if (typeof embedding.embed === 'function') {
 		return await embedding.embed(request)
 	}
 	const baseUrl = String(embedding.baseUrl ?? '').trim()
 	if (!baseUrl) {
-		throw new Error('Embedding baseUrl is not configured. Provide cogCore.configure({ embedding: { baseUrl } }) or an embedding.embed callback.')
+		throw new Error('Embedding baseUrl is not configured. Provide createCogCore({ embedding: { baseUrl }, llm }) or an embedding.embed callback.')
 	}
-	const body = buildEmbeddingRequestBody(request, embedding.apiKey)
+	const body = buildEmbeddingRequestBody(request, embedding)
 	const response = await fetchWithRetry(baseUrl, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
@@ -67,36 +68,56 @@ export async function requestEmbedding(request: CogCoreEmbeddingRequest): Promis
 	return data.map(d => d.embedding)
 }
 
-function normalizeEmbeddingConfig(config: CogCoreEmbeddingConfig | undefined): CogCoreEmbeddingConfig | undefined {
+export function normalizeEmbeddingConfig(config: CogCoreEmbeddingConfig | undefined): CogCoreEmbeddingConfig | undefined {
 	if (!config) return undefined
 	const baseUrl = String(config.baseUrl ?? '').trim()
+	const provider = normalizeEmbeddingProvider(config.provider)
+	const model = String(config.model ?? '').trim()
 	const apiKey = String(config.apiKey ?? '').trim()
 	const normalized: CogCoreEmbeddingConfig = {}
 	if (typeof config.embed === 'function') normalized.embed = config.embed
 	if (baseUrl) normalized.baseUrl = baseUrl
+	if (provider) normalized.provider = provider
+	if (model) normalized.model = model
 	if (apiKey) normalized.apiKey = apiKey
 	return Object.keys(normalized).length > 0 ? normalized : undefined
 }
 
-function buildEmbeddingRequestBody(request: CogCoreEmbeddingRequest, apiKey?: string): AIServiceEmbeddingRequestBody {
+function normalizeEmbeddingProvider(value: unknown): CogCoreEmbeddingProvider | undefined {
+	const provider = String(value ?? '').trim()
+	if (!provider) return undefined
+	if (provider === 'openrouter' || provider === 'voyage') return provider
+	throw new Error(`Unsupported embedding provider "${provider}".`)
+}
+
+function buildEmbeddingRequestBody(request: CogCoreEmbeddingRequest, embedding: CogCoreEmbeddingConfig): AIServiceEmbeddingRequestBody {
+	if (!embedding.provider) {
+		throw new Error('Embedding provider is not configured. Use provider "openrouter" or "voyage".')
+	}
+	const model = String(embedding.model ?? request.model ?? '').trim()
+	if (!model) {
+		throw new Error('Embedding model is not configured.')
+	}
 	if (request.multiModal) {
 		return {
 			service: 'embedding',
+			provider: embedding.provider,
 			inputs: request.contents.map(content => ({ content: [content] })),
-			model: request.model,
+			model,
 			input_type: request.inputType,
-			...(apiKey ? { apiKey } : {}),
+			...(embedding.apiKey ? { apiKey: embedding.apiKey } : {}),
 		}
 	}
 	return {
 		service: 'embedding',
+		provider: embedding.provider,
 		input: request.contents.map(content => {
 			if (content.type !== 'text') throw new Error('Non-text input for non-multimodal model')
 			return content.text
 		}),
-		model: request.model,
+		model,
 		input_type: request.inputType,
-		...(apiKey ? { apiKey } : {}),
+		...(embedding.apiKey ? { apiKey: embedding.apiKey } : {}),
 	}
 }
 

@@ -1,23 +1,16 @@
 import {
 	buildAgentRoleTransport,
-	clearConfiguredAgentRoleModels,
-	clearConfiguredAgentRoleTransports,
-	configureAgentRoleModels,
-	configureAgentRoleTransports,
-	getConfiguredAgentRoleModels,
-	getConfiguredAgentRoleTransports,
 	type AgentModelRole,
 	type AgentRoleModelConfig,
 	type AgentRoleModelConfigMap,
 	type AgentRoleModelInput,
 	type AgentRoleModelInputMap,
+	normalizeAgentRoleModelConfigs,
 } from './agents/modelRoles'
 import {
-	configureDefaultProvider,
-	getDefaultProvider,
-	resetDefaultProvider,
+	LLM,
+	OpenRouterProvider,
 	type LLMTransportConfig,
-	type LLMProviderName,
 	type MODEL_NAME,
 	type Provider,
 } from './agents/llm'
@@ -28,15 +21,10 @@ import {
 	type ApiSpecLoader,
 } from './agents/apiSpecRegistry'
 import {
-	clearConfiguredMedia,
-	configureMedia,
-	getConfiguredMedia,
 	type CogCoreMediaConfig,
 } from './agents/mediaConfig'
 import {
-	clearConfiguredEmbedding,
-	configureEmbedding,
-	getConfiguredEmbedding,
+	normalizeEmbeddingConfig,
 	type CogCoreEmbeddingConfig,
 } from './agents/embeddingConfig'
 
@@ -55,14 +43,14 @@ export type CogCoreLLMConfig = {
 	transports?: Partial<Record<AgentModelRole, CogCoreLLMTransportInput>>
 }
 
-export type CogCoreRuntimeConfig = {
+export type CogCoreConfig = {
 	llm: CogCoreLLMConfig
 	apiSpecs?: Record<string, ApiSpecLoader | undefined>
 	media?: CogCoreMediaConfig
 	embedding?: CogCoreEmbeddingConfig
 }
 
-export type CogCoreRuntimeSnapshot = {
+export type CogCoreSnapshot = {
 	models: AgentRoleModelConfigMap
 	transports: Partial<Record<AgentModelRole, LLMTransportConfig>>
 	provider: Provider
@@ -70,53 +58,103 @@ export type CogCoreRuntimeSnapshot = {
 	embedding?: CogCoreEmbeddingConfig
 }
 
-export class CogCoreRuntime {
-	configure(config: CogCoreRuntimeConfig): CogCoreRuntimeSnapshot {
-		const providerInput = config.llm.provider
-		const provider = providerInput
-			? configureDefaultProvider(providerInput)
-			: getDefaultProvider()
-		const modelsInput = resolveRoleModelInputs(config.llm, provider.id)
-		const models = configureAgentRoleModels(modelsInput, { fallbackProvider: provider.id })
-		const transports = resolveRoleTransports(config.llm, modelsInput, provider.id)
+export type CogCore = {
+	readonly snapshot: CogCoreSnapshot
+	readonly provider: Provider
+	readonly media?: CogCoreMediaConfig
+	readonly embedding?: CogCoreEmbeddingConfig
+	llm(role: AgentModelRole, options?: { systemPrompt?: string }): LLM
+	getRole(role: AgentModelRole): AgentRoleModelConfig
+	getRoleTransport(role: AgentModelRole): LLMTransportConfig | undefined
+	registerApiSpec(entryPoint: string, loader: ApiSpecLoader): void
+	setApiSpecs(loaders: Record<string, ApiSpecLoader | undefined>): void
+}
+
+export type CogCoreRuntimeConfig = CogCoreConfig
+export type CogCoreRuntimeSnapshot = CogCoreSnapshot
+
+export function createCogCore(config: CogCoreConfig): CogCore {
+	return new LocalCogCore(config)
+}
+
+class LocalCogCore implements CogCore {
+	readonly #models: AgentRoleModelConfigMap
+	readonly #transports: Partial<Record<AgentModelRole, LLMTransportConfig>>
+	readonly #provider: Provider
+	readonly #media?: CogCoreMediaConfig
+	readonly #embedding?: CogCoreEmbeddingConfig
+
+	constructor(config: CogCoreConfig) {
+		this.#provider = config.llm.provider ?? new OpenRouterProvider()
+		const modelsInput = resolveRoleModelInputs(config.llm)
+		this.#models = normalizeAgentRoleModelConfigs(modelsInput)
+		this.#transports = resolveRoleTransports(config.llm, modelsInput)
 		if (config.apiSpecs) configureApiSpecLoaders(config.apiSpecs)
-		const media = configureMedia(config.media)
-		const embedding = configureEmbedding(config.embedding)
-
-		return {
-			models,
-			transports,
-			provider,
-			media,
-			embedding,
-		}
+		this.#media = config.media
+		this.#embedding = normalizeEmbeddingConfig(config.embedding)
 	}
 
-	reset(): void {
-		clearConfiguredAgentRoleModels()
-		clearConfiguredAgentRoleTransports()
-		resetDefaultProvider()
-		clearApiSpecLoaders()
-		clearConfiguredMedia()
-		clearConfiguredEmbedding()
-	}
-
-	get snapshot(): CogCoreRuntimeSnapshot {
+	get snapshot(): CogCoreSnapshot {
 		return {
-			models: getConfiguredAgentRoleModels(),
-			transports: getConfiguredAgentRoleTransports(),
-			provider: getDefaultProvider(),
-			media: getConfiguredMedia(),
-			embedding: getConfiguredEmbedding(),
+			models: {
+				chat: { ...this.#models.chat },
+				execute: { ...this.#models.execute },
+				text: { ...this.#models.text },
+			},
+			transports: { ...this.#transports },
+			provider: this.#provider,
+			media: this.#media,
+			embedding: this.#embedding,
 		}
 	}
 
 	get provider(): Provider {
-		return getDefaultProvider()
+		return this.#provider
+	}
+
+	get media(): CogCoreMediaConfig | undefined {
+		return this.#media
+	}
+
+	get embedding(): CogCoreEmbeddingConfig | undefined {
+		return this.#embedding
 	}
 
 	getRole(role: AgentModelRole): AgentRoleModelConfig {
-		return getConfiguredAgentRoleModels()[role]
+		return { ...this.#models[role] }
+	}
+
+	getRoleTransport(role: AgentModelRole): LLMTransportConfig | undefined {
+		const transport = this.#transports[role]
+		return transport ? { ...transport, provider: transport.provider ?? this.#provider } : undefined
+	}
+
+	llm(role: AgentModelRole, options: { systemPrompt?: string } = {}): LLM {
+		const config = this.getRole(role)
+		return new LLM(config.model, options.systemPrompt ?? '', {
+			streamResponse: role === 'chat',
+			provider: this.#provider,
+			transport: this.getRoleTransport(role),
+		})
+	}
+
+	registerApiSpec(entryPoint: string, loader: ApiSpecLoader): void {
+		registerApiSpecLoader(entryPoint, loader)
+	}
+
+	setApiSpecs(loaders: Record<string, ApiSpecLoader | undefined>): void {
+		clearApiSpecLoaders()
+		configureApiSpecLoaders(loaders)
+	}
+}
+
+class LegacyCogCoreRuntime {
+	configure(): never {
+		throw new Error('cogCore.configure(...) has been removed. Create a local runtime with createCogCore(config) and pass it to root agents as { cog }.')
+	}
+
+	reset(): void {
+		clearApiSpecLoaders()
 	}
 
 	registerApiSpec(entryPoint: string, loader: ApiSpecLoader): void {
@@ -133,31 +171,27 @@ function isRoleObject(value: CogCoreRoleLLMInput | undefined): value is Exclude<
 	return Boolean(value && typeof value === 'object')
 }
 
-function normalizeRoleModelInput(value: CogCoreRoleLLMInput, fallbackProvider: LLMProviderName): AgentRoleModelInput {
+function normalizeRoleModelInput(role: AgentModelRole, value: CogCoreRoleLLMInput): AgentRoleModelInput {
 	if (typeof value === 'string') {
-		return {
-			provider: fallbackProvider,
-			model: value,
-		}
+		throw new Error(`LLM role "${role}" requires an explicit provider and model object.`)
 	}
 	return {
-		provider: value.provider ?? fallbackProvider,
+		provider: value.provider,
 		model: value.model,
 	}
 }
 
-function resolveRoleModelInputs(llm: CogCoreLLMConfig, fallbackProvider: LLMProviderName): AgentRoleModelInputMap {
+function resolveRoleModelInputs(llm: CogCoreLLMConfig): AgentRoleModelInputMap {
 	return {
-		chat: normalizeRoleModelInput(llm.roles.chat, fallbackProvider),
-		execute: normalizeRoleModelInput(llm.roles.execute, fallbackProvider),
-		text: normalizeRoleModelInput(llm.roles.text, fallbackProvider),
+		chat: normalizeRoleModelInput('chat', llm.roles.chat),
+		execute: normalizeRoleModelInput('execute', llm.roles.execute),
+		text: normalizeRoleModelInput('text', llm.roles.text),
 	}
 }
 
 function resolveRoleTransports(
 	llm: CogCoreLLMConfig,
 	models: AgentRoleModelInputMap,
-	fallbackProvider: LLMProviderName,
 ): Partial<Record<AgentModelRole, LLMTransportConfig>> {
 	const transports: Partial<Record<AgentModelRole, LLMTransportConfig>> = {}
 	for (const role of ['chat', 'execute', 'text'] as const) {
@@ -186,11 +220,10 @@ function resolveRoleTransports(
 				apiKey: apiKey || undefined,
 				role,
 				modelConfigs: models,
-				fallbackProvider,
 			}),
 		}
 	}
-	return configureAgentRoleTransports(transports)
+	return transports
 }
 
 function mergeTransportInputs(
@@ -213,4 +246,4 @@ function isCompleteTransport(transport: CogCoreLLMTransportInput): boolean {
 	return Boolean(transport.llms?.length)
 }
 
-export const cogCore = new CogCoreRuntime()
+export const cogCore = new LegacyCogCoreRuntime()

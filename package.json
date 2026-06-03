@@ -1,6 +1,6 @@
 {
   "name": "cog-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "API-native TypeScript runtime for building agent workflows around host application APIs.",
   "license": "MIT",
   "author": {

@@ -109,7 +109,7 @@ function CompactTreeNodeRow(props: {
             <button
                 type="button"
                 data-chatbox-subagent-row="true"
-                className={['flex min-w-0 max-w-full items-start gap-1 overflow-hidden rounded-sm bg-transparent p-0 py-[1px] text-left text-[11px] leading-snug', canExpand ? 'cursor-pointer hover:bg-slate-100/70' : 'cursor-default'].join(' ')}
+                className={['flex min-w-0 max-w-full items-start gap-2 overflow-hidden rounded-sm bg-transparent p-0 py-1 text-left text-[11px] leading-snug', canExpand ? 'cursor-pointer hover:bg-slate-100/70' : 'cursor-default'].join(' ')}
                 onClick={() => canExpand && setExpanded((current) => !current)}
                 aria-expanded={canExpand ? expanded : undefined}
             >
@@ -125,7 +125,7 @@ function CompactTreeNodeRow(props: {
                 <div className="min-w-0 flex-1 overflow-hidden">
                     <span
                         className={[
-                            'inline-block max-w-full truncate whitespace-nowrap rounded-sm px-0.5 align-top',
+                            'inline-block max-w-full truncate whitespace-nowrap align-top',
                             isActiveRunningRow ? 'font-medium text-transparent bg-clip-text' : 'text-foreground/80',
                         ].join(' ')}
                         style={flowStyle}

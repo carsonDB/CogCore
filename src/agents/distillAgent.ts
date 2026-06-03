@@ -1,5 +1,5 @@
-import { LLM } from './llm'
 import { WorkerAgent } from './workerAgent'
+import type { AgentConfig } from './agent'
 import type { AgentSkillDraft } from './agentSkillStore'
 import {
 	buildSkillDistillPrompt,
@@ -11,9 +11,11 @@ import {
 } from './agentSkillDistill'
 
 export class DistillAgent extends WorkerAgent {
-	constructor() {
+	constructor(args: Pick<AgentConfig, 'cog' | 'session' | 'llm'> = {}) {
 		super({
-			llm: new LLM('text'),
+			llm: args.llm ?? args.cog?.llm('text'),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt: DISTILL_AGENT_SYSTEM_PROMPT,
 			persistence: false,
 			media: false,

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { zodToJSONSchema } from './zodUtils';
 import type { AgentBase } from './agent'
 import { parseJsonWithRepair } from './jsonUtils'
-import { getAgentRoleModel, getAgentRoleTransport, isAgentModelRole, type AgentModelRole } from './modelRoles'
+import { isAgentModelRole, type AgentModelRole } from './modelRoles'
 import { countEstimatedTokens } from './tokenUtils'
 
 const MAX_INPUT_TOKENS = 10000
@@ -270,8 +270,8 @@ function isProvider(value: unknown): value is Provider {
 }
 
 export function configureDefaultProvider(provider: Provider): Provider {
-    defaultProvider = provider
-    return defaultProvider
+    void provider
+    throw new Error('Global default provider configuration has been removed. Use createCogCore({ llm: { provider } }) and pass { cog } to agents, or pass provider directly to new LLM(..., { provider }).')
 }
 
 export function getDefaultProvider(): Provider {
@@ -791,6 +791,7 @@ export type LLMToolCallbackContext = {
     stopSignal: AbortSignal
     setToolState: (state?: { forUser: string; path?: string[]; tree?: Array<{ label: string; message?: string; children?: any[] }> } | null) => void
     setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
+    subAgent?: any
 }
 
 function resolveLLMConstructorInput(modelOrRole: MODEL_NAME | AgentModelRole, options: LLMBaseOptions): {
@@ -798,14 +799,7 @@ function resolveLLMConstructorInput(modelOrRole: MODEL_NAME | AgentModelRole, op
     options: LLMBaseOptions
 } {
     if (!isAgentModelRole(modelOrRole)) return { model: modelOrRole, options }
-    return {
-        model: getAgentRoleModel(modelOrRole),
-        options: {
-            streamResponse: modelOrRole === 'chat',
-            transport: getAgentRoleTransport(modelOrRole),
-            ...options,
-        },
-    }
+    throw new Error(`LLM role "${modelOrRole}" cannot be resolved globally. Create a local runtime with createCogCore(config) and use cog.llm("${modelOrRole}").`)
 }
 
 abstract class LLMBase<T> {
@@ -1465,6 +1459,13 @@ abstract class LLMBase<T> {
                         stopSignal: this.stopController.signal,
                         setToolState: () => { },
                         setSubAgent: () => { },
+                        subAgent: Object.assign(() => {
+                            throw new Error('subAgent(...) is only available from AgentBase tool callbacks.')
+                        }, {
+                            create: () => {
+                                throw new Error('subAgent.create(...) is only available from AgentBase tool callbacks.')
+                            },
+                        }),
                     }
                 ))
                 const shouldSuppressToolMessage = tool.name === 'return' && this.#stopRequested

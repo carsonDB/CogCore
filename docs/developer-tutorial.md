@@ -8,7 +8,7 @@ This guide moves from a complete quick start to the architecture used by realist
 
 ## 1. Quick Start: One Chat Agent, One Tool, One UI
 
-Install or link the package as `cog-core`, then configure it once before constructing agents. CogCore has no built-in app relay URL; the host app must provide a provider and, when using an app relay, a transport endpoint.
+Install or link the package as `cog-core`, then create a local runtime before constructing root agents. CogCore has no built-in app relay URL; the host app must provide a provider and, when using an app relay, a transport endpoint.
 
 For the common case, configure one `llm` object and optional `embedding`/`media` objects. Providers own request behavior. Transports own routing, relay URLs, model connections, request credentials, and usage metadata.
 
@@ -17,11 +17,11 @@ import {
 	ChatAgent,
 	Chatbox,
 	OpenRouterProvider,
-	cogCore,
+	createCogCore,
 } from 'cog-core'
 import { z } from 'zod'
 
-cogCore.configure({
+const cog = createCogCore({
 	llm: {
 		provider: new OpenRouterProvider(),
 		transport: {
@@ -29,9 +29,9 @@ cogCore.configure({
 			apiKey: userOrRelayCredential,
 		},
 		roles: {
-			chat: 'anthropic/claude-sonnet-4.6',
-			execute: 'openai/gpt-5.4-mini',
-			text: 'openai/gpt-5.4-mini',
+			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
+			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
 	},
 	embedding: {
@@ -47,6 +47,7 @@ cogCore.configure({
 })
 
 const agent = new ChatAgent({
+	cog,
 	namespace: 'workspace-assistant',
 	persistence: true,
 	systemPrompt: 'You help users work with the current workspace.',
@@ -111,14 +112,14 @@ CogCore separates model generation, retrieval embeddings, and media services. Th
 Most applications use one provider instance, one relay endpoint, and three role models:
 
 ```ts
-cogCore.configure({
+const cog = createCogCore({
 	llm: {
 		provider: new OpenRouterProvider(),
 		transport: { baseUrl: '/ai', apiKey },
 		roles: {
-			chat: 'anthropic/claude-sonnet-4.6',
-			execute: 'openai/gpt-5.4-mini',
-			text: 'openai/gpt-5.4-mini',
+			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
+			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
 	},
 	embedding: {
@@ -133,7 +134,7 @@ If `OpenRouterProvider` has an `apiKey` and no transport `baseUrl`, it calls Ope
 Direct OpenRouter setup is just the provider credential with no transport endpoint:
 
 ```ts
-cogCore.configure({
+const cog = createCogCore({
 	llm: {
 		provider: new OpenRouterProvider({ apiKey }),
 		roles,
@@ -144,7 +145,7 @@ cogCore.configure({
 Override a role when it needs a different provider route label, relay, credential, or full transport:
 
 ```ts
-cogCore.configure({
+const cog = createCogCore({
 	llm: {
 		provider: new CompanyProvider({ apiKey }),
 		transport: { baseUrl: '/ai' },
@@ -179,7 +180,7 @@ cogCore.configure({
 
 Provider support currently centers on `OpenRouterProvider`, direct OpenRouter requests, and OpenRouter-compatible relay requests. Host applications own credential handling, relay policy, authorization, billing, and model selection. The provider boundary is intentionally small so additional providers can be added without changing agent, worker, tool, retrieval, or code-execution APIs.
 
-Agent constructors accept an optional `LLM` instance through `llm`. They do not accept provider, transport, or raw model arguments. In the common path, omit `llm`: `ChatAgent` uses the configured `chat` role, `WorkerAgent` and `CodeAgent` use `execute`, and internal text helpers use `text`. Pass `new LLM('chat' | 'execute' | 'text')` or `new LLM(model, systemPrompt, options)` only when a host needs a bespoke instance.
+Agent constructors accept a local `cog` runtime and an optional `LLM` instance through `llm`. In the common path, pass `cog` and omit `llm`: `ChatAgent` uses the runtime `chat` role, `WorkerAgent` and `CodeAgent` use `execute`, and internal text helpers use `text`. Pass `new LLM(model, systemPrompt, options)` only when a host needs a bespoke instance.
 
 ## 3. ChatAgent: The Single User-Facing Agent
 
@@ -256,30 +257,25 @@ Tool return shape:
 The top-level chat agent and all delegated agents should share assets when they collaborate on images, files, screenshots, or generated media.
 
 ```ts
-import { AgentAssetStore, ChatAgent } from 'cog-core'
-
-const assetStore = new AgentAssetStore({
-	namespace: `project:${projectId}:assets`,
-	persistence: true,
-})
+import { ChatAgent } from 'cog-core'
 
 const chatAgent = new ChatAgent({
+	cog,
 	namespace: `project:${projectId}:chat`,
 	persistence: true,
-	assetStore,
 })
 ```
 
-Pass `chatAgent.assetStore` into worker agents or code agents:
+Create worker agents through `subAgent(...)` inside parent tool callbacks. The child inherits the parent session, including the asset store:
 
 ```ts
-const codeAgent = new CodeAgent({
-	api,
-	assetStore: chatAgent.assetStore,
-})
+callback: async ({ instruction }, { subAgent }) => {
+	const codeAgent = subAgent(CodeAgent, { api })
+	return await codeAgent.writeCode(instruction)
+}
 ```
 
-This lets the chat UI display assets produced by child agents, and lets future model turns refer to saved asset names.
+This lets the chat UI display assets produced by child agents, and lets future model turns refer to saved asset names without manual asset-store threading.
 
 ## 6. WorkerAgent: Focused Internal Agents
 
@@ -288,12 +284,13 @@ Use `WorkerAgent` for internal task agents. Workers are usually stateless: `pers
 A worker should call `return({ response })` when done. `sendInstruction` returns that structured response directly, so callers do not need to call `getReturnedValue()` for normal flows.
 
 ```ts
-import { WorkerAgent } from 'cog-core'
+import { WorkerAgent, type WorkerAgentConfig } from 'cog-core'
 import { z } from 'zod'
 
 class OutlineWorker extends WorkerAgent {
-	constructor() {
+	constructor(args: WorkerAgentConfig = {}) {
 		super({
+			...args,
 			persistence: false,
 			systemPrompt: 'Create concise product outlines. Always call return.',
 		})
@@ -333,9 +330,8 @@ agent.addTool({
 	parameters: z.object({
 		topic: z.string().min(1),
 	}).strict(),
-	callback: async ({ topic }, { setSubAgent }) => {
-		const worker = new OutlineWorker()
-		setSubAgent({ agent: worker, label: 'Outline Worker' })
+	callback: async ({ topic }, { subAgent }) => {
+		const worker = subAgent(OutlineWorker, {})
 
 		const result = await worker.sendInstruction(`Draft an outline for: ${topic}`)
 		const outline = result.response
@@ -349,7 +345,7 @@ agent.addTool({
 })
 ```
 
-`setSubAgent` attaches progress, stats, written items, assets, and stop behavior to the parent tool call.
+`subAgent(...)` attaches progress, stats, written items, assets, session state, runtime config, and stop behavior to the parent tool call.
 
 ## 8. CodeAgent: Sandboxed Read and Write Actions
 
@@ -375,7 +371,6 @@ const api: CodeAgentApiConfig = {
 
 const codeAgent = new CodeAgent({
 	api,
-	assetStore: chatAgent.assetStore,
 	buildApiPayload: {
 		deckId,
 		selectedSlideIndex,
@@ -425,9 +420,9 @@ That means application code normally does this:
 
 ```ts
 const codeAgent = new CodeAgent({
+	cog,
 	api,
 	buildApiPayload,
-	assetStore,
 })
 const nextCode = await codeAgent.writeCode(instruction, currentCode, testCode)
 ```
@@ -509,7 +504,7 @@ For multiple entries:
 Register generated specs during app startup:
 
 ```ts
-cogCore.registerApiSpec('slides', async () => {
+cog.registerApiSpec('slides', async () => {
 	return await import('./generated/api-specs/slideAgent.json')
 })
 ```
@@ -532,7 +527,7 @@ These are not separate chat-agent types. They are extra capabilities on the one 
 import { ChatAgent, LLM } from 'cog-core'
 
 const agent = new ChatAgent({
-	llm: new LLM('chat', '', {
+	llm: new LLM('openai/gpt-5.4-mini', '', {
 		reasoning: { enabled: true, max_tokens: 1024 },
 		max_tokens: 8192,
 	}),
@@ -563,14 +558,14 @@ if (agent.canRestoreLatestUserTurnSnapshot()) {
 }
 ```
 
-Use `media` and `search` only when the product has a reason to expose media or web research tools. `media: true` uses the callbacks registered through `cogCore.configure({ media })`; without those callbacks, no media tools are registered.
+Use `media` and `search` only when the product has a reason to expose media or web research tools. `media: true` uses the callbacks on the local `cog` passed to the agent; without those callbacks, no media tools are registered.
 
 ## 13. Media Configuration
 
 CogCore does not import product media services. Instead, the app provides optional callbacks:
 
 ```ts
-cogCore.configure({
+const cog = createCogCore({
 	llm: {
 		provider: new OpenRouterProvider(),
 		transport: { baseUrl: '/ai', apiKey },

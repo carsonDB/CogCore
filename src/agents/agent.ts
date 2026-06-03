@@ -33,6 +33,7 @@ import type {
 import { registerDefaultTools } from './defaultTools'
 import { SubAgents } from './subAgents'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
+import type { CogCore } from '../setup'
 
 export type ImageNaturalSize = { width: number; height: number }
 
@@ -63,6 +64,8 @@ export type AgentBackendConfig = {
 }
 
 export type AgentConfig = {
+	cog?: CogCore
+	session?: AgentSession
 	llm?: LLM
 	systemPrompt?: string
 	namespace?: string
@@ -116,6 +119,23 @@ export function formatInstructionWithContext(args: {
 	].filter(Boolean).join('\n\n')
 }
 
+export type SubAgentContext = {
+	cog?: CogCore
+	session: AgentSession
+	parent: AgentBase
+	stopSignal: AbortSignal
+}
+
+export type SubAgentHelper = {
+	<TAgent extends AgentBase, TArgs extends object>(
+		AgentClass: new (args: TArgs) => TAgent,
+		args: TArgs,
+	): TAgent
+	create<TAgent extends AgentBase>(options: {
+		agent: (context: SubAgentContext) => TAgent
+	}): TAgent
+}
+
 const MAX_SAVED_CHAT_MESSAGES = 100
 const DEFAULT_AGENT_MAX_TOOL_CALLING = 20
 const MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS = 2000
@@ -126,6 +146,10 @@ function createAgentNamespace(className: string): string {
 		return `${normalizedClassName}:${crypto.randomUUID()}`
 	}
 	return `${normalizedClassName}:${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function requireConfiguredLLM(agentName: string): never {
+	throw new Error(`${agentName} requires either an explicit llm or a local CogCore runtime. Create one with createCogCore(config) and pass it as { cog }.`)
 }
 
 export class AgentMessageStore {
@@ -590,6 +614,18 @@ export class AgentBackend {
 
 function isDataUrl(s: string): boolean {
 	return /^data:/i.test(s)
+}
+
+export type AgentSessionConfig = {
+	backend: AgentBackend
+}
+
+export class AgentSession {
+	readonly backend: AgentBackend
+
+	constructor(args: AgentSessionConfig) {
+		this.backend = args.backend
+	}
 }
 
 function getAssetNameFromReference(namespace: string, sourceOrName: string): string | undefined {
@@ -1247,6 +1283,8 @@ function isFaultResultMessage(message: ChatMessage): boolean {
 export class AgentBase {
 	messages: ChatMessage[] = []
 	state: ChatSessionState
+	readonly cog?: CogCore
+	readonly session: AgentSession
 	readonly llm: LLM
 	readonly messageStore: AgentMessageStore
 	readonly assetStore: AgentAssetStore
@@ -1271,7 +1309,7 @@ export class AgentBase {
 		const maxToolCalling = typeof args.maxToolCalling === 'number' && Number.isFinite(args.maxToolCalling) && args.maxToolCalling >= 1
 			? Math.floor(args.maxToolCalling)
 			: DEFAULT_AGENT_MAX_TOOL_CALLING
-		const backend = args.backend ?? new AgentBackend({
+		const backend = args.session?.backend ?? args.backend ?? new AgentBackend({
 			messageStore: args.messageStore ?? new AgentMessageStore({
 				namespace,
 				persistence: args.persistence === true,
@@ -1284,7 +1322,9 @@ export class AgentBase {
 			ownAssetStore: !args.assetStore,
 		})
 		const systemPrompt = typeof args.systemPrompt === 'string' ? args.systemPrompt : ''
-		this.llm = args.llm ?? new LLM('execute')
+		this.cog = args.cog
+		this.session = args.session ?? new AgentSession({ backend })
+		this.llm = args.llm ?? args.cog?.llm('execute') ?? requireConfiguredLLM(debugLabel || 'Agent')
 		this.llm.systemPrompt = systemPrompt
 		this.#budget = new AgentBudgetManager(resolveAgentBudgetConfig({
 			maxToolCalling: maxToolCalling,
@@ -1457,6 +1497,7 @@ export class AgentBase {
 			stopSignal: AbortSignal
 			setToolState: (state?: ToolState | null) => void
 			setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
+			subAgent: SubAgentHelper
 		}) => unknown
 	}): this {
 		const runToolCallback = async (
@@ -1465,6 +1506,7 @@ export class AgentBase {
 				stopSignal: AbortSignal
 				setToolState: (state?: ToolState | null) => void
 				setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
+				subAgent: SubAgentHelper
 			},
 		): Promise<ToolMessage> => {
 			const { call_id, ...rest } = args ?? {}
@@ -1476,6 +1518,7 @@ export class AgentBase {
 					if (!callId || !args) return
 					context.setSubAgent(args)
 				},
+				subAgent: context.subAgent,
 			})))
 			const childWritten = callId ? this.subAgents.getSubAgentWrittenItemsForToolCall(callId) : undefined
 			const childAssets = callId ? this.subAgents.getSubAgentAssetsForToolCall(callId) : undefined
@@ -1508,6 +1551,39 @@ export class AgentBase {
 			): Promise<OpenAIMessage> => {
 				const callId = String(args?.call_id ?? '').trim()
 				const stopSignal = this.stopController.signal
+				const bindSubAgent = (agent: AgentBase, label = agent.constructor?.name ?? 'SubAgent') => {
+					if (!callId) return
+					this.subAgents.setSubAgent({
+						callId,
+						label: String(label ?? '').trim() || 'SubAgent',
+						agent,
+						stopSignal,
+					})
+				}
+				const subAgent = Object.assign(
+					<TAgent extends AgentBase, TArgs extends object>(AgentClass: new (args: TArgs) => TAgent, subAgentArgs: TArgs): TAgent => {
+						const input = (subAgentArgs ?? {}) as TArgs & AgentConfig
+						const agent = new AgentClass({
+							...input,
+							cog: input.cog ?? this.cog,
+							session: input.session ?? this.session,
+						} as TArgs)
+						bindSubAgent(agent)
+						return agent
+					},
+					{
+						create: <TAgent extends AgentBase>(options: { agent: (context: SubAgentContext) => TAgent }): TAgent => {
+							const agent = options.agent({
+								cog: this.cog,
+								session: this.session,
+								parent: this,
+								stopSignal,
+							})
+							bindSubAgent(agent)
+							return agent
+						},
+					},
+				) as SubAgentHelper
 				const rawToolMsg = await runToolCallback(args, {
 					stopSignal,
 					setToolState: (state?: ToolState | null) => this.setToolState(state),
@@ -1520,6 +1596,7 @@ export class AgentBase {
 							stopSignal,
 						})
 					},
+					subAgent,
 				})
 				const toolMsg = rawToolMsg
 				const call_id = toolMsg.toolCallId

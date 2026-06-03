@@ -181,7 +181,9 @@ export class ChatAgent extends AgentBase {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 
 		super({
-			llm: args.llm ?? new LLM('chat'),
+			llm: args.llm ?? args.cog?.llm('chat'),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt,
 			namespace: args.namespace,
 			persistence: args.persistence ?? true,
@@ -238,9 +240,11 @@ export class ChatAgent extends AgentBase {
 		const priorHistory = getPriorHistoryMessages(historyMessages)
 		if (priorHistory.length === 0) return context
 
-		try {
-			this.setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
+			try {
+				this.setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
 			const recallAgent = new RecallAgent({
+				cog: this.cog,
+				session: this.session,
 				historyMessages: priorHistory,
 			})
 			try {

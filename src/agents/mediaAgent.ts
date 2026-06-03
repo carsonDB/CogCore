@@ -1,13 +1,13 @@
 import { z } from 'zod'
 
 import type { LLM } from './llm'
-import { AgentBase, formatInstructionWithContext, type AgentBackend } from './agent'
+import { AgentBase, formatInstructionWithContext, type AgentBackend, type AgentConfig } from './agent'
 import { WorkerAgent } from './workerAgent'
 import type { ChatMessage, ToolMessage } from './chatTypes'
 import type { CogCoreMediaConfig, MediaImageResult } from './mediaConfig'
 
-type MediaAgentConfig = {
-	llm: LLM
+type MediaAgentConfig = Pick<AgentConfig, 'cog' | 'session' | 'llm'> & {
+	llm?: LLM
 	assetBackend: AgentBackend
 	media: CogCoreMediaConfig
 	systemPrompt?: string
@@ -158,7 +158,9 @@ export class MediaAgent extends WorkerAgent {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 
 		super({
-			llm: args.llm,
+			llm: args.llm ?? args.cog?.llm('execute'),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt,
 			persistence: false,
 			media: false,

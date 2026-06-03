@@ -23,9 +23,6 @@ export type AgentRoleModelInput = {
 export type AgentRoleModelConfigMap = Record<AgentModelRole, AgentRoleModelConfig>
 export type AgentRoleModelInputMap = Record<AgentModelRole, AgentRoleModelInput>
 
-let configuredAgentRoleModelConfigs: AgentRoleModelConfigMap | undefined
-let configuredAgentRoleTransports: Partial<Record<AgentModelRole, LLMTransportConfig>> = {}
-
 export const AGENT_MODEL_ROLE_DEFINITIONS: Record<AgentModelRole, AgentModelRoleDefinition> = {
 	chat: {
 		role: 'chat',
@@ -44,63 +41,56 @@ export const AGENT_MODEL_ROLE_DEFINITIONS: Record<AgentModelRole, AgentModelRole
 	},
 }
 
-export function normalizeAgentRoleModelConfigs(configs: AgentRoleModelInputMap, options?: { fallbackProvider?: LLMProviderName }): AgentRoleModelConfigMap {
-	const fallbackProvider = options?.fallbackProvider ?? 'openrouter'
+function requireRoleProvider(role: AgentModelRole, provider: LLMProviderName | undefined): LLMProviderName {
+	const normalized = typeof provider === 'string' ? provider.trim() : ''
+	if (!normalized) {
+		throw new Error(`Agent role "${role}" requires an explicit provider.`)
+	}
+	return normalized
+}
+
+export function normalizeAgentRoleModelConfigs(configs: AgentRoleModelInputMap): AgentRoleModelConfigMap {
 	return {
 		chat: {
 			...AGENT_MODEL_ROLE_DEFINITIONS.chat,
-			provider: configs.chat.provider ?? fallbackProvider,
+			provider: requireRoleProvider('chat', configs.chat.provider),
 			model: configs.chat.model,
 		},
 		execute: {
 			...AGENT_MODEL_ROLE_DEFINITIONS.execute,
-			provider: configs.execute.provider ?? fallbackProvider,
+			provider: requireRoleProvider('execute', configs.execute.provider),
 			model: configs.execute.model,
 		},
 		text: {
 			...AGENT_MODEL_ROLE_DEFINITIONS.text,
-			provider: configs.text.provider ?? fallbackProvider,
+			provider: requireRoleProvider('text', configs.text.provider),
 			model: configs.text.model,
 		},
 	}
 }
 
-export function configureAgentRoleModels(configs: AgentRoleModelInputMap, options?: { fallbackProvider?: LLMProviderName }): AgentRoleModelConfigMap {
-	const normalized = normalizeAgentRoleModelConfigs(configs, options)
-	configuredAgentRoleModelConfigs = {
-		chat: { ...normalized.chat },
-		execute: { ...normalized.execute },
-		text: { ...normalized.text },
-	}
-	return getConfiguredAgentRoleModels()
+export function configureAgentRoleModels(configs: AgentRoleModelInputMap): AgentRoleModelConfigMap {
+	void configs
+	throw new Error('Global agent role configuration has been removed. Use createCogCore({ llm }) and pass { cog } to agents.')
 }
 
 export function clearConfiguredAgentRoleModels(): void {
-	configuredAgentRoleModelConfigs = undefined
 }
 
 export function configureAgentRoleTransports(transports: Partial<Record<AgentModelRole, LLMTransportConfig>>): Partial<Record<AgentModelRole, LLMTransportConfig>> {
-	configuredAgentRoleTransports = { ...transports }
-	return { ...configuredAgentRoleTransports }
+	void transports
+	throw new Error('Global agent role transports have been removed. Use createCogCore({ llm }) and pass { cog } to agents.')
 }
 
 export function clearConfiguredAgentRoleTransports(): void {
-	configuredAgentRoleTransports = {}
 }
 
 export function getConfiguredAgentRoleTransports(): Partial<Record<AgentModelRole, LLMTransportConfig>> {
-	return { ...configuredAgentRoleTransports }
+	return {}
 }
 
 export function getConfiguredAgentRoleModels(): AgentRoleModelConfigMap {
-	if (!configuredAgentRoleModelConfigs) {
-		throw new Error('Agent role models are not configured. Configure them in the consuming app before creating agents.')
-	}
-	return {
-		chat: { ...configuredAgentRoleModelConfigs.chat },
-		execute: { ...configuredAgentRoleModelConfigs.execute },
-		text: { ...configuredAgentRoleModelConfigs.text },
-	}
+	throw new Error('Agent role models are not globally configured. Use createCogCore({ llm }) and pass { cog } to agents.')
 }
 
 export function getAgentRoleModel(role: AgentModelRole): MODEL_NAME {
@@ -108,7 +98,8 @@ export function getAgentRoleModel(role: AgentModelRole): MODEL_NAME {
 }
 
 export function getAgentRoleTransport(role: AgentModelRole): LLMTransportConfig | undefined {
-	return configuredAgentRoleTransports[role]
+	void role
+	return undefined
 }
 
 export function isAgentModelRole(value: unknown): value is AgentModelRole {
@@ -120,10 +111,9 @@ export function buildAgentRoleTransport(args: {
 	apiKey?: string
 	role: AgentModelRole
 	modelConfigs?: AgentRoleModelInputMap
-	fallbackProvider?: LLMProviderName
 }): LLMTransportConfig {
 	const config = args.modelConfigs
-		? normalizeAgentRoleModelConfigs(args.modelConfigs, { fallbackProvider: args.fallbackProvider })[args.role]
+		? normalizeAgentRoleModelConfigs(args.modelConfigs)[args.role]
 		: getConfiguredAgentRoleModels()[args.role]
 	const metadata = {
 		provider: config.provider,
@@ -134,9 +124,9 @@ export function buildAgentRoleTransport(args: {
 		baseUrl: args.baseUrl,
 		active: args.role,
 		llms: [{
-		id: args.role,
-		provider: config.provider,
-		model: config.model,
+			id: args.role,
+			provider: config.provider,
+			model: config.model,
 			...(args.apiKey ? { apiKey: args.apiKey } : {}),
 			metadata,
 		}],

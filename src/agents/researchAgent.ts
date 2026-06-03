@@ -1,8 +1,8 @@
-import { LLM, type MODEL_NAME } from './llm'
+import { LLM, type LLMTransportConfig, type MODEL_NAME } from './llm'
 import { WorkerAgent } from './workerAgent'
-import { formatInstructionWithContext } from './agent'
+import { formatInstructionWithContext, type AgentConfig } from './agent'
 
-type ResearchAgentConfig = {
+type ResearchAgentConfig = Pick<AgentConfig, 'cog' | 'session' | 'llm'> & {
 	llm?: LLM
 	systemPrompt?: string
 }
@@ -20,6 +20,35 @@ function toOnlineModel(model: MODEL_NAME = RESEARCH_AGENT_MODEL): MODEL_NAME {
 	const normalized = String(model ?? '').trim()
 	if (!normalized) throw new Error('ResearchAgent: model is required')
 	return (normalized.endsWith(':online') ? normalized : `${normalized}:online`) as MODEL_NAME
+}
+
+function withOnlineTransport(transport: LLMTransportConfig | undefined, model: MODEL_NAME): LLMTransportConfig | undefined {
+	if (!transport) return undefined
+	return {
+		...transport,
+		llms: transport.llms?.map((llm) => ({
+			...llm,
+			model,
+			metadata: {
+				...llm.metadata,
+				model,
+			},
+		})),
+		metadata: {
+			...transport.metadata,
+			model,
+		},
+	}
+}
+
+function createResearchLLM(args: ResearchAgentConfig): LLM | undefined {
+	if (args.llm) return args.llm
+	if (!args.cog) return undefined
+	const model = toOnlineModel(args.cog.getRole('execute').model)
+	return new LLM(model, '', {
+		provider: args.cog.provider,
+		transport: withOnlineTransport(args.cog.getRoleTransport('execute'), model),
+	})
 }
 
 export function buildResearchAgentInstruction(args: { instruction: string; context?: string }): string {
@@ -41,7 +70,9 @@ export class ResearchAgent extends WorkerAgent {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 
 		super({
-			llm: args.llm ?? new LLM(toOnlineModel()),
+			llm: createResearchLLM(args),
+			cog: args.cog,
+			session: args.session,
 			systemPrompt,
 			media: false,
 		})
