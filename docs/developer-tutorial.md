@@ -1,6 +1,6 @@
 # CogCore Developer Tutorial
 
-CogCore is a TypeScript runtime for building API-native agent applications. It is not tied to the MoBoard product name: app code should import it as `cog-core`.
+CogCore is a TypeScript runtime for building API-native agent applications. App code imports it from the published npm package, `cog-core`.
 
 This guide moves from a complete quick start to the architecture used by realistic products:
 
@@ -8,41 +8,30 @@ This guide moves from a complete quick start to the architecture used by realist
 
 ## 1. Quick Start: One Chat Agent, One Tool, One UI
 
-Install or link the package as `cog-core`, then create a local runtime before constructing root agents. CogCore has no built-in app relay URL; the host app must provide a provider and, when using an app relay, a transport endpoint.
+Install the package:
 
-For the common case, configure one `llm` object and optional `embedding`/`media` objects. Providers own request behavior. Transports own routing, relay URLs, model connections, request credentials, and usage metadata.
+```bash
+npm install cog-core
+```
+
+Create a local runtime, create one chat agent, and add tools from your app. CogCore has no built-in app relay URL; browser apps usually route model requests through a host relay such as `/ai`.
 
 ```ts
 import {
 	ChatAgent,
 	Chatbox,
-	OpenRouterProvider,
 	createCogCore,
 } from 'cog-core'
 import { z } from 'zod'
 
 const cog = createCogCore({
 	llm: {
-		provider: new OpenRouterProvider(),
-		transport: {
-			baseUrl: '/ai',
-			apiKey: userOrRelayCredential,
-		},
+		transport: { baseUrl: '/ai' },
 		roles: {
 			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
 			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
-	},
-	embedding: {
-		baseUrl: '/ai',
-		apiKey: userOrRelayCredential,
-	},
-	media: {
-		generateImage: ({ prompt, width, height, signal }) => appMedia.generateImage({ prompt, width, height, signal }),
-		editImage: ({ prompt, imageUrl, width, height, signal }) => appMedia.editImage({ prompt, imageUrl, width, height, signal }),
-		removeBackground: ({ imageUrl, signal }) => appMedia.removeBackground({ imageUrl, signal }),
-		searchImages: ({ query, source, signal }) => appMedia.searchImages({ query, source, signal }),
 	},
 })
 
@@ -84,6 +73,8 @@ export function AssistantPanel() {
 	)
 }
 ```
+
+The relay endpoint is your application code. It should authenticate the user, apply your model policy, attach provider credentials server-side, and forward the request to the model provider.
 
 You can also call the agent without the React UI:
 
@@ -363,17 +354,17 @@ The caller provides:
 import { CodeAgent, type CodeAgentApiConfig } from 'cog-core/codeAgent'
 
 const api: CodeAgentApiConfig = {
-	entryPoint: 'slides',
-	sandbox: createSlideSandboxWorker,
-	apiSpec: () => import('./generated/api-specs/slides.json'),
-	runtimeSchemas: slideRuntimeSchemas,
+	entryPoint: 'documents',
+	sandbox: createDocumentSandboxWorker,
+	apiSpec: () => import('./generated/api-specs/documents.json'),
+	runtimeSchemas: documentRuntimeSchemas,
 }
 
 const codeAgent = new CodeAgent({
 	api,
 	buildApiPayload: {
-		deckId,
-		selectedSlideIndex,
+		documentId,
+		selectionRange,
 	},
 })
 ```
@@ -382,7 +373,7 @@ Read without mutating:
 
 ```ts
 const report = await codeAgent.readCode(
-	'Inspect the selected slide and list text boxes that look like titles.',
+	'Inspect the selected section and list headings that need clearer wording.',
 	currentCode,
 )
 ```
@@ -391,10 +382,10 @@ Write or edit code:
 
 ```ts
 const nextCode = await codeAgent.writeCode(
-	'Change the selected slide title to "Q3 Launch Plan".',
+	'Change the selected heading to "Q3 Launch Plan".',
 	currentCode,
 	async (candidateCode) => {
-		await verifySlideEdit(candidateCode)
+		await verifyDocumentEdit(candidateCode)
 	},
 )
 ```
@@ -403,8 +394,8 @@ Generate and execute against a payload:
 
 ```ts
 const { code, result } = await codeAgent.getCodeExecutionResult({
-	instruction: 'Add a summary textbox to the selected slide.',
-	payload: { deckId, selectedSlideIndex },
+	instruction: 'Add a short summary paragraph below the selected heading.',
+	payload: { documentId, selectionRange },
 	originalCode: currentCode,
 	mode: 'write',
 })
@@ -430,7 +421,7 @@ const nextCode = await codeAgent.writeCode(instruction, currentCode, testCode)
 Application code usually does not do this:
 
 ```ts
-const apiAgent = await ApiAgent.create({ entryPoint: 'slides' })
+const apiAgent = await ApiAgent.create({ entryPoint: 'documents' })
 ```
 
 Direct `ApiAgent` usage is still useful for debugging, documentation tools, or developer-facing API search, but it is not the normal product action path.
@@ -439,9 +430,9 @@ Direct `ApiAgent` usage is still useful for debugging, documentation tools, or d
 
 The AI-facing API surface should live in explicit entry files named like:
 
-- `slideAgent.api.ts`
-- `frameAgent.api.ts`
-- `pluginAgent.api.ts`
+- `documents.api.ts`
+- `tasks.api.ts`
+- `assets.api.ts`
 
 These files should export the public functions, classes, types, and JSDoc that the agent is allowed to know. Keep implementation details outside the API entry where possible.
 
@@ -449,23 +440,23 @@ Example:
 
 ```ts
 /**
- * AI-safe slide editing API.
+ * AI-safe document editing API.
  */
-export interface SlideEditorApi {
-	getSelectedSlide(): Slide
+export interface DocumentEditorApi {
+	getSelectedSection(): DocumentSection
 	updateText(elementId: string, text: string): void
-	addTextbox(args: { text: string; left: number; top: number; width: number; height: number }): void
+	insertParagraph(args: { afterElementId: string; text: string }): void
 }
 
-export type Slide = {
+export type DocumentSection = {
 	id: string
-	index: number
-	elements: SlideElement[]
+	heading?: string
+	elements: DocumentElement[]
 }
 
-export type SlideElement = {
+export type DocumentElement = {
 	id: string
-	kind: 'text' | 'image' | 'shape'
+	kind: 'heading' | 'paragraph' | 'image' | 'table'
 	name?: string
 	text?: string
 }
@@ -480,7 +471,7 @@ Add an app-local script. The host app owns its API entry files and generated spe
 ```json
 {
   "scripts": {
-    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/slides.api.ts --outDir src/generated/api-specs"
+    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/documents.api.ts --outDir src/generated/api-specs"
   }
 }
 ```
@@ -488,7 +479,7 @@ Add an app-local script. The host app owns its API entry files and generated spe
 Run it after changing any `*.api.ts` file:
 
 ```bash
-pnpm build:api-specs
+npm run build:api-specs
 ```
 
 For multiple entries:
@@ -496,7 +487,7 @@ For multiple entries:
 ```json
 {
   "scripts": {
-    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/slides.api.ts --entry src/agents/assets.api.ts --outDir src/generated/api-specs"
+    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/documents.api.ts --entry src/agents/assets.api.ts --outDir src/generated/api-specs"
   }
 }
 ```
@@ -504,8 +495,8 @@ For multiple entries:
 Register generated specs during app startup:
 
 ```ts
-cog.registerApiSpec('slides', async () => {
-	return await import('./generated/api-specs/slideAgent.json')
+cog.registerApiSpec('documents', async () => {
+	return await import('./generated/api-specs/documents.json')
 })
 ```
 
@@ -513,13 +504,23 @@ Or pass a spec loader directly to `CodeAgent`:
 
 ```ts
 const api = {
-	entryPoint: 'slides',
-	sandbox: createSlideSandboxWorker,
-	apiSpec: () => import('./generated/api-specs/slideAgent.json'),
+	entryPoint: 'documents',
+	sandbox: createDocumentSandboxWorker,
+	apiSpec: () => import('./generated/api-specs/documents.json'),
 }
 ```
 
-## 12. Advanced ChatAgent Usage
+## 12. Review, Verify, and Validate Gates
+
+Review gates make agent operations safer and easier to trust. Put them at the boundary where the host app can inspect a proposed result before accepting it.
+
+- For `ChatAgent`, delegate review to the user when a tool may make a meaningful product change.
+- For `WorkerAgent`, use `onReturn(...)` callbacks to accept, reject, or summarize structured results before the parent agent continues.
+- For `CodeAgent`, pass a verification callback to `writeCode(...)` or run generated code against a mock payload before applying it to real product state.
+
+Use lightweight checks for low-risk reads and stronger validation for writes, destructive actions, billing-sensitive actions, or changes that are hard for the user to spot.
+
+## 13. Advanced ChatAgent Usage
 
 These are not separate chat-agent types. They are extra capabilities on the one user-facing `ChatAgent`.
 
@@ -560,7 +561,7 @@ if (agent.canRestoreLatestUserTurnSnapshot()) {
 
 Use `media` and `search` only when the product has a reason to expose media or web research tools. `media: true` uses the callbacks on the local `cog` passed to the agent; without those callbacks, no media tools are registered.
 
-## 13. Media Configuration
+## 14. Media Configuration
 
 CogCore does not import product media services. Instead, the app provides optional callbacks:
 
@@ -594,7 +595,7 @@ const cog = createCogCore({
 
 Each media field is optional. `MediaAgent` registers only the tools backed by configured callbacks, so small host apps can expose image search without image generation, or generation without background removal.
 
-## 14. Minimal Testing Advice
+## 15. Minimal Testing Advice
 
 A full testing chapter is not necessary for onboarding, but agent apps should use fake providers in unit tests. Do not hit real model services from normal tests.
 
@@ -620,4 +621,3 @@ class TestProvider extends Provider {
 ```
 
 For most app tests, focus on tool callback behavior, worker return validation, generated code verification, and API-spec generation.
-

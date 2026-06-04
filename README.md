@@ -2,9 +2,9 @@
 
 # CogCore
 
-The runtime layer between LLMs and your application APIs.
+An API-native TypeScript runtime for building agents around your application APIs.
 
-**Bring your product APIs. Shape programmable agents. Run verified one-off automation.**
+**Bring your application APIs. Shape focused agents. Run verified one-off API automation.**
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
 ![Backend](https://img.shields.io/badge/backend-OpenRouter-111827)
@@ -14,58 +14,31 @@ The runtime layer between LLMs and your application APIs.
 
 </div>
 
-CogCore, short for cognition + core, is an **API-native TypeScript agent runtime** for developer-owned AI automation. It gives you agent primitives, role-based LLM configuration, tool execution, streaming, usage tracking, local persistence, API-aware worker agents, and sandboxed code execution without forcing your product into a preset workflow system.
+CogCore, short for cognition + core, helps TypeScript applications add AI agents without turning the whole product into an agent framework. Your app keeps its data, UI, permissions, product APIs, and release workflow. CogCore provides the runtime layer for model roles, tools, worker agents, API-aware automation, streaming, persistence, and validation.
 
-Here, **API-native** means native to your host application's API surface: the product functions, runtime schemas, and API specs that agents are allowed to inspect and call. It does not mean CogCore is only about LLM provider API keys.
+Here, **API-native** means native to your application's own API surface: the functions, schemas, and product rules that agents are allowed to use.
 
-CogCore owns runtime concerns such as agent orchestration, LLM roles, persistence, tool execution, API-spec lookup, and sandboxed execution. Your host product still owns routing, data models, permissions, UI, API implementation, and release workflow. CogCore is designed for applications where the real value lives in those application-specific APIs and product rules.
+## Quick Start
 
-![CogCore runtime flow](docs/assets/CogCore_flow.png)
-
-## Why CogCore
-
-1. **Host-API-native runtime.** Expose product APIs as tools, use the built-in `CodeAgent` and `ApiAgent`, and run generated code in a JavaScript sandbox for controlled automation.
-2. **Focused agent roles.** Compose multiple agent instances as small focused units, with review and verification flows, without compressing everything into one long context-limited thread.
-3. **Programmable one-off execution.** Let agents write temporary code for the current task, verify it, run it once against approved APIs, and keep the host app in control.
-4. **Experience acceleration.** Distill successful work from agent instances into reusable knowledge so later runs become faster, more consistent, and more efficient.
-
-## Prerequisites
-
-- A TypeScript application that runs CogCore in a browser-compatible JavaScript environment.
-- An LLM provider and optional transport endpoint. CogCore does not ship a default AI URL; create a local runtime with a provider and, for app relays, `llm.transport.baseUrl` before creating agents.
-- Optional for `CodeAgent`: one AI-facing API entry file per `CodeAgent` entry point, named like `*.api.ts`. This file defines the product API surface that generated sandbox code is allowed to inspect and call.
-
-## Install
+Install:
 
 ```bash
 npm install cog-core
 ```
 
-For monorepos or local development, link or workspace the package as `cog-core` and import from the package entry point.
-
-## Quick Start
-
-Create a local CogCore runtime with OpenRouter, then pass it to the root agent. This quick start assumes CogCore's built-in `Chatbox` UI, but the same `ChatAgent` can also drive an app-specific chatbox through the agent update and streaming APIs.
+Create a CogCore runtime, then create a chat agent and add tools from your app. Different roles can use different models, so user chat, execution, and lightweight text work can each optimize for the job:
 
 ```ts
-import {
-	ChatAgent,
-	OpenRouterProvider,
-	createCogCore,
-} from 'cog-core'
+import { ChatAgent, createCogCore } from 'cog-core'
 import { z } from 'zod'
 
 const cog = createCogCore({
 	llm: {
-		provider: new OpenRouterProvider(),
-		transport: {
-			baseUrl: '/ai',
-			apiKey: userOrRelayCredential,
-		},
+		transport: { baseUrl: '/ai' },
 		roles: {
-			chat: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
-			execute: { provider: 'openrouter', model: 'google/gemini-3-flash-preview' },
-			text: { provider: 'openrouter', model: 'minimax/minimax-m2.7' },
+			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
+			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
 	},
 })
@@ -73,7 +46,6 @@ const cog = createCogCore({
 const agent = new ChatAgent({
 	cog,
 	namespace: 'workspace-assistant',
-	persistence: true,
 	systemPrompt: 'You help users work with the current workspace.',
 })
 
@@ -93,61 +65,103 @@ agent.addTool({
 })
 ```
 
-For a complete walkthrough with the default `Chatbox`, custom chat UI integration, worker agents, API-aware code execution, and custom tools, see the [developer tutorial](docs/developer-tutorial.md).
+`transport` is not required by `createCogCore(...)`. The quick start includes `transport: { baseUrl: '/ai' }` because browser apps usually route model requests through a host relay instead of exposing provider credentials. Omit `transport` when the provider can call the model service directly, such as in a server-side setup with `new OpenRouterProvider({ apiKey })`.
 
-## Agents (Roles) Orchestration
+For a complete walkthrough with the built-in `Chatbox`, custom chat UI integration, worker agents, API-aware code execution, and custom tools, see the [developer tutorial](docs/developer-tutorial.md).
 
-CogCore's default shape is a user-facing chat agent that delegates focused work only when the task calls for it:
+## Overall Structure
+
+CogCore is usually used as a small runtime inside a larger application:
+
+![CogCore runtime flow](docs/assets/CogCore_flow.png)
+
+```text
+Your application
+  - UI, routing, data, auth, permissions
+  - application APIs and product rules
+
+CogCore runtime
+  - ChatAgent for the user-facing conversation
+  - focused worker agents for delegated tasks
+  - tools that connect agents to approved app capabilities
+  - optional API specs for code-based automation
+```
+
+The default agent shape is:
 
 ```text
 ChatAgent
   -> WorkerAgent roles
   -> CodeAgent
-  -> ApiAgent, using the configured API entry spec
+       -> ApiAgent
 ```
 
-The roles are intentionally separated:
+Common built-in worker roles include:
 
-- `ChatAgent` owns the user conversation, UI state, top-level tools, persistence, assets, recall, and user-facing orchestration. It is the only built-in role with planning enabled by default; pass `plan: false` to disable that behavior.
-- `WorkerAgent` is for focused internal tasks. It uses the execute LLM role, is stateless by default, does not register planning tools, and has a built-in structured `return` protocol so the caller can accept, reject, or review the result.
-- `CodeAgent` is a built-in `WorkerAgent` that writes JavaScript for one configured API entry point, executes candidate code in the lightweight sandbox, and can retry against validation feedback.
-- `ApiAgent` is a built-in `WorkerAgent` used by `CodeAgent` when exact API contracts are needed. It answers from the generated spec for that one entry point, rather than searching across multiple API entry files.
+- `CodeAgent` for API-aware one-off automation.
+- `ApiAgent` for answering questions about a configured API entry point.
+- `ResearchAgent` for web-backed research.
+- `MediaAgent` for host-backed asset generation and retrieval.
+- `RecallAgent` for finding relevant prior chat context.
+- `DistillAgent` for turning successful runs into reusable skill tips.
 
-Besides `CodeAgent` and `ApiAgent`, CogCore includes other focused worker roles such as `ResearchAgent` for web-backed research, `MediaAgent` for asset generation and retrieval, `RecallAgent` for prior-chat recall, and `DistillAgent` for extracting reusable skill tips. `MediaAgent` is host-backed: pass `media` callbacks to `createCogCore(...)`, then use `media: true` on agents that should expose those tools.
+You can also create your own worker agents for product-specific jobs, such as a `SlideAgent`, `ReportAgent`, `DataCleanupAgent`, or any other focused role that makes sense for your application.
 
-## Subagents
+## Why CogCore
 
-Root agents are created directly by the host app. Inside tools, create delegated agents through `subAgent(...)` so the child automatically inherits the parent runtime, session, asset store, stop signal, and debug tree binding:
+- **Built for application APIs.** CogCore is strongest when your product already has meaningful APIs, schemas, and rules that agents can safely use. Instead of asking the model to guess how the app works, you expose the exact API surface it is allowed to reason over.
+- **Focused agents instead of one giant thread.** Work can be delegated to smaller roles with clearer responsibilities, separate prompts, separate model choices, and review points that match the task.
+- **Hybrid LLM roles.** User chat can use a high-quality planning model, execution can use a stronger code or multimodal model, and text utilities can use a fast low-cost model. This keeps quality, latency, and cost tunable per role.
+- **Verified one-off automation.** Agents can take read/write actions by producing temporary code for a task. That makes batch processing efficient, flexible across product workflows, and adaptable to whatever API specs your application provides, while the host app still decides what data and writes are allowed.
+- **Host control by default.** CogCore is a runtime library, not an application framework. It does not replace your UI, database, permission model, or API implementation, so you can use the built-in `Chatbox`, build a custom chat UI, choose built-in agents, and add application-specific agents with custom review, verify, and validate gates.
+- **Skill learning from successful runs.** Good outcomes can be distilled into short reusable tips, so similar future tasks can reach a reviewed result faster.
 
-```ts
-agent.addTool({
-	name: 'draft_outline',
-	description: 'Draft a focused outline.',
-	parameters: z.object({ topic: z.string().min(1) }),
-	callback: async ({ topic }, { subAgent }) => {
-		const worker = subAgent(OutlineWorker, { persistence: false })
-		const result = await worker.sendInstruction(`Draft an outline for ${topic}`)
-		return {
-			forUser: 'Outline drafted.',
-			forAI: { outline: result.response },
-		}
-	},
-})
-```
+## Concepts
 
-This keeps the host app in control: you decide which APIs exist, what payload enters the sandbox, how generated code is verified, and which writes are allowed.
+### Runtime
 
-## Sandbox Model
+`createCogCore(...)` creates the local runtime context shared by agents. It stores the LLM provider, role models, optional role transports, optional embedding and media configuration, and optional API spec loaders. It does not contain your UI, database, permission model, or application API implementation.
 
-`CodeAgent` writes normal JavaScript against your API entry point. The generated code and its API schema are checked before execution, then run inside a lightweight browser-friendly sandbox using JavaScript `Function`.
+### Model Roles
 
-CogCore expects the host application to provide the API payload, permission boundary, and verification callback. It does not need a Docker, VM, or local-system sandbox for the normal browser app workflow.
+CogCore separates LLM usage into role names so one product can use a hybrid model setup:
 
-## Skill Learning
+- `chat` for user-facing conversation, intent understanding, planning, and top-level coordination.
+- `execute` for delegated worker tasks, code generation, multimodal reasoning, and verified action.
+- `text` for lighter text operations such as retrieval, summarization, and skill distillation.
 
-Worker agents can validate their work before returning it. `CodeAgent` uses preflight and test verification, while other worker roles can use return callbacks as a review gate: accepted results continue, rejected results are sent back to the worker for repair.
+You can use the same model for every role at first, but CogCore is designed to specialize later as cost, latency, and quality requirements become clearer.
 
-When a return is accepted as successful, CogCore can asynchronously distill the run into short skill tips. Those learned tips are recalled on similar future tasks, helping the next run reach a verified result faster without bypassing the host app's validation or review process.
+### Agents
+
+`ChatAgent` is the usual root agent for an application chat experience. Worker agents are smaller roles used for focused internal tasks. Built-in workers cover common needs, and application teams can add their own agents for product-specific workflows.
+
+Agents can mix model roles: the root chat can reason with the `chat` model, delegated workers can run with `execute`, and supporting summarization or recall can use `text`. This lets one agent system balance rich conversation with reliable action and cheap background processing.
+
+### Tools
+
+Tools are the bridge from agents to your application. A tool has a name, description, schema, and callback. The callback decides what the agent may do, how host permissions are enforced, and what information returns to the user and to the model.
+
+### API Specs
+
+For code-based automation, CogCore can use generated API specs from `*.api.ts` entry points. These specs help agents understand the application APIs they are allowed to call, including the types, functions, and product rules your app chooses to expose.
+
+### Sandbox
+
+`CodeAgent` runs generated JavaScript in a browser-friendly sandbox. The host application still provides the data, permission boundary, write policy, and validation flow, so one-off automation can be powerful without making the model the owner of the product state.
+
+### Skill Learning
+
+When a worker result is accepted, CogCore can distill the run into short skill tips. Those tips can be recalled on similar future tasks to reduce repeated mistakes while keeping review and validation in place.
+
+## How It Differs
+
+| Approach | Common fit | CogCore difference |
+| --- | --- | --- |
+| General chatbot SDK | Add a chat box around model calls | Adds runtime roles, worker delegation, tools, persistence, and validation around your app APIs. |
+| Agent framework | Build an agent-centered application | Stays a runtime library inside your existing TypeScript app, with host-owned UI, permissions, APIs, and release flow. |
+| Workflow automation | Repeat known steps | Supports verified one-off code actions that can adapt to API specs, batch across data, and still pass through host review. |
+| Tool-calling only | Call approved functions from chat | Combines tools with worker agents, API exploration, sandboxed code execution, and skill learning. |
 
 ## License
 
