@@ -7,7 +7,7 @@ import type {
 	RuntimeObjectSpec,
 	RuntimeParameterSpec,
 	RuntimePropertySpec,
-} from './coreTypes'
+} from './coreTypes.js'
 
 export function getTypeDeclarationName(node: ts.TypeNode): string | undefined {
 	if (ts.isTypeReferenceNode(node)) return node.typeName.getText()

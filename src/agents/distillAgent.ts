@@ -1,6 +1,6 @@
-import { WorkerAgent } from './workerAgent'
-import type { AgentConfig } from './agent'
-import type { AgentSkillDraft } from './agentSkillStore'
+import { WorkerAgent } from './workerAgent.js'
+import type { AgentConfig } from './agent.js'
+import type { AgentSkillDraft } from './agentSkillStore.js'
 import {
 	buildSkillDistillPrompt,
 	DISTILL_AGENT_SYSTEM_PROMPT,
@@ -8,7 +8,7 @@ import {
 	type DistilledSkillResponse,
 	distilledSkillSchema,
 	normalizeDistilledSkillItem,
-} from './agentSkillDistill'
+} from './agentSkillDistill.js'
 
 export class DistillAgent extends WorkerAgent {
 	constructor(args: Pick<AgentConfig, 'cog' | 'session' | 'llm'> = {}) {

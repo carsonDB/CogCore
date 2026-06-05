@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
+import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 export type CodeSemanticDiagnostic = {
 	message: string

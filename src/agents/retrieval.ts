@@ -1,5 +1,5 @@
-import { requestEmbedding, type EmbeddingInputType } from './embeddingConfig'
-import type { CogCore } from '../setup'
+import { requestEmbedding, type EmbeddingInputType } from './embeddingConfig.js'
+import type { CogCore } from '../setup.js'
 
 export type EmbeddingInput =
 	| { type: 'text', text: string }

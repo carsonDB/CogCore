@@ -1,7 +1,9 @@
-import { cloneDeepWith } from 'lodash'
-import type { LLMStats, LLMStreamUpdate } from './llm'
-import { isToolAIErrorResult } from './chatTypes'
-import type { ChatMessage, ToolMessage, ToolStateTreeNode, ToolWrittenItem, ToolWrittenOperation } from './chatTypes'
+import lodash from 'lodash'
+import type { LLMStats, LLMStreamUpdate } from './llm.js'
+import { isToolAIErrorResult } from './chatTypes.js'
+import type { ChatMessage, ToolMessage, ToolStateTreeNode, ToolWrittenItem, ToolWrittenOperation } from './chatTypes.js'
+
+const { cloneDeepWith } = lodash
 
 type ToolAsset = NonNullable<ToolMessage['assets']>[number]
 
@@ -59,11 +61,13 @@ function normalizeToolAsset(value: unknown): ToolAsset | undefined {
 	if (!name || !mimeType) return undefined
 	const upload = typeof value.upload === 'boolean' ? value.upload : undefined
 	const kind = value.kind === 'image' || value.kind === 'file' ? value.kind : undefined
+	const url = typeof value.url === 'string' && value.url.trim() ? value.url.trim() : undefined
 	return {
 		name,
 		mimeType,
 		upload,
 		kind,
+		url,
 	}
 }
 

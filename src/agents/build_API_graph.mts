@@ -3,16 +3,16 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import * as morph from 'ts-morph'
-import { zodToJSONSchema } from './zodSchemaUtils.mts'
+import { zodToJSONSchema } from './zodSchemaUtils.mjs'
 import {
 	APIGraph,
 	type APIGraphEdge,
 	type APIGraphNode,
 	type APIGraphNodeKind,
 	type APIGraphRelationship,
-} from './API.ts'
-import { normalizeGraphNodesForSize } from './apiGraphNodeSize.ts'
-import { buildRuntimeSchemaGraphNodes } from './runtimeSchemaUtils.ts'
+} from './API.js'
+import { normalizeGraphNodesForSize } from './apiGraphNodeSize.js'
+import { buildRuntimeSchemaGraphNodes } from './runtimeSchemaUtils.js'
 
 const API_SPECS_DIRNAME = 'api-specs'
 

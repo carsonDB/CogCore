@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-import type { AgentBase, AgentBackend } from './agent'
-import type { ChatMessage, PlanStep, ToolState } from './chatTypes'
+import type { AgentBase, AgentBackend } from './agent.js'
+import type { ChatMessage, PlanStep, ToolState } from './chatTypes.js'
 
 type PlanningAgent = AgentBase & {
 	updatePlanState: (planSteps?: PlanStep[], currentPlanStep?: number) => void
@@ -88,7 +88,7 @@ export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, a
 				const researchContext = String(context ?? '').trim() || undefined
 				setToolState({ forUser: 'Delegating to Research Agent...', path: ['researchAgent'] })
 
-				const { ResearchAgent, buildResearchAgentInstruction } = await import('./researchAgent')
+				const { ResearchAgent, buildResearchAgentInstruction } = await import('./researchAgent.js')
 				const researchAgent = subAgent(ResearchAgent, {})
 
 				const offUpdate = researchAgent.onUpdate((messages) => {
@@ -135,7 +135,7 @@ export function registerDefaultTools(agent: AgentBase, backend?: AgentBackend, a
 				const mediaContext = String(context ?? '').trim() || undefined
 				setToolState({ forUser: 'Delegating to Media Agent...', path: ['mediaAgent'] })
 
-				const { MediaAgent, buildMediaAgentInstruction, getLatestMediaAgentToolResult } = await import('./mediaAgent')
+				const { MediaAgent, buildMediaAgentInstruction, getLatestMediaAgentToolResult } = await import('./mediaAgent.js')
 				const mediaAgent = subAgent(MediaAgent, {
 					assetBackend: backend,
 					media,

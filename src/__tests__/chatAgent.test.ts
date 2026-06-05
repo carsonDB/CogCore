@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-import { AgentAssetStore } from '../agents/agent'
-import { ChatAgent } from '../agents/chatAgent'
-import { LLM, Provider, type ProviderChatCompletionRequest } from '../agents/llm'
-import { WorkerAgent } from '../agents/workerAgent'
-import { createCogCore, cogCore, type CogCore } from '../setup'
+import { AgentAssetStore } from '../agents/agent.js'
+import { addAgentSkillItems, clearAgentSkillStore, searchAgentSkills } from '../agents/agentSkillStore.js'
+import { ChatAgent } from '../agents/chatAgent.js'
+import { LLM, Provider, type ProviderChatCompletionRequest } from '../agents/llm.js'
+import { WorkerAgent } from '../agents/workerAgent.js'
+import { createCogCore, cogCore, type CogCore } from '../setup.js'
 
 class DebugChatAgent extends ChatAgent {
 	attachSubAgent(callId: string, label: string, agent: ChatAgent) {
@@ -98,10 +99,13 @@ function createTestCog(provider: Provider = new TestProvider()): CogCore {
 describe('ChatAgent.addTool', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		clearAgentSkillStore()
 	})
 
 	afterEach(() => {
 		cogCore.reset()
+		clearAgentSkillStore()
+		vi.unstubAllGlobals()
 	})
 
 	it('rejects legacy global configure with migration guidance', () => {
@@ -454,6 +458,70 @@ describe('ChatAgent.addTool', () => {
 			outputTokens: 7,
 			cached_tokens: 4,
 			totalCost: 0.03,
+		})
+	})
+
+	it('uses local CogCore embedding config for semantic skill search', async () => {
+		await addAgentSkillItems({
+			items: [{
+				agentType: 'slide-agent',
+				entryPoint: 'slideAgent',
+				mode: 'edit',
+				query: 'make a quarterly revenue slide',
+				skill: 'Use the revenue chart update path.',
+			}],
+		})
+		const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body ?? '{}'))
+			const inputCount = Array.isArray(body.input) ? body.input.length : 1
+			return new Response(JSON.stringify({
+				object: 'list',
+				model: body.model,
+				data: Array.from({ length: inputCount }, (_, index) => ({
+					object: 'embedding',
+					index,
+					embedding: [1, index + 1, 0],
+				})),
+				usage: { total_tokens: 1 },
+			}))
+		})
+		vi.stubGlobal('fetch', fetchSpy)
+		const cog = createCogCore({
+			llm: {
+				provider: new TestProvider(),
+				roles: {
+					chat: { provider: 'test-provider', model: 'test-chat' },
+					execute: { provider: 'test-provider', model: 'test-execute' },
+					text: { provider: 'test-provider', model: 'test-text' },
+				},
+			},
+			embedding: {
+				baseUrl: '/ai',
+				provider: 'openrouter',
+				model: 'openai/text-embedding-3-small',
+				apiKey: 'openrouter-key',
+			},
+		})
+
+		const matches = await searchAgentSkills({
+			query: 'zzzzzz',
+			preferredAgentType: 'slide-agent',
+			limit: 1,
+			cog,
+		})
+
+		expect(matches).toHaveLength(1)
+		expect(fetchSpy).toHaveBeenCalled()
+		expect(fetchSpy).toHaveBeenCalledWith('/ai', expect.objectContaining({
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+		}))
+		const firstBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? '{}'))
+		expect(firstBody).toMatchObject({
+			service: 'embedding',
+			provider: 'openrouter',
+			model: 'openai/text-embedding-3-small',
+			apiKey: 'openrouter-key',
 		})
 	})
 })

@@ -2,9 +2,9 @@
 
 // Sandbox worker helpers for host-specific worker entry points.
 
-import { wrapGlobalsWithRuntimeTypeGuard } from '../runtimeGuard/runtimeTypeGuard'
-import type { WorkerRpcRequest, WorkerRpcResponse } from './sandboxTypes'
-import { AgentIndex } from './sandboxTypes'
+import { wrapGlobalsWithRuntimeTypeGuard } from '../runtimeGuard/runtimeTypeGuard.js'
+import type { WorkerRpcRequest, WorkerRpcResponse } from './sandboxTypes.js'
+import { AgentIndex } from './sandboxTypes.js'
 
 export type {
 	SandboxBuildApiGlobalEntry,
@@ -13,7 +13,7 @@ export type {
 	SandboxWorkerExecResult,
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerHandlers,
-} from './sandboxTypes'
+} from './sandboxTypes.js'
 
 import type {
 	SandboxBuildApiGlobalEntry,
@@ -25,7 +25,7 @@ import type {
 	SandboxWorkerExecResult,
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerHandlers,
-} from './sandboxTypes'
+} from './sandboxTypes.js'
 
 class SandboxWorkerExecutionError extends Error {
 	readonly diagnostics?: SandboxWorkerExecResult | SandboxWorkerExecWithBuildApiResult

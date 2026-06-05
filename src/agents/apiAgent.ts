@@ -1,20 +1,20 @@
 import { z } from 'zod'
 
-import { type AgentInstructionContext } from './agent'
-import type { AgentConfig } from './agent'
-import { WorkerAgent } from './workerAgent'
-import type { ChatMessage, ToolAIResult } from './chatTypes'
-import { APIGraph, type APIGraphNode, type APIGraphNodeKind, type APIGraphRelationship } from './API'
-import { mergeGraphNodes } from './apiGraphMerge'
+import { type AgentInstructionContext } from './agent.js'
+import type { AgentConfig } from './agent.js'
+import { WorkerAgent } from './workerAgent.js'
+import type { ChatMessage, ToolAIResult } from './chatTypes.js'
+import { APIGraph, type APIGraphNode, type APIGraphNodeKind, type APIGraphRelationship } from './API.js'
+import { mergeGraphNodes } from './apiGraphMerge.js'
 import {
 	loadRegisteredApiSpec,
 	resolveApiSpecInput,
 	type ApiSpecJson,
 	type ApiSpecLoader,
-} from './apiSpecRegistry'
-import { parseJsonWithRepair } from './jsonUtils'
-import { findRelatedItems, tokenizeSearchText, type RelatedSearchResult } from './relatedSearch.ts'
-import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
+} from './apiSpecRegistry.js'
+import { parseJsonWithRepair } from './jsonUtils.js'
+import { findRelatedItems, tokenizeSearchText, type RelatedSearchResult } from './relatedSearch.js'
+import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 type NamePath = string[]
 
@@ -993,6 +993,7 @@ function registerApiAgentTools(agent: ApiAgent, args: { entryPoint: string; grap
 			query: args.query,
 			limit: args.limit,
 			allowSemantic: args.phase === 'semantic',
+			cog: agent.cog,
 			candidates: nodeCandidates.map((node) => {
 				const namePath = buildNamePath(args.graph, node.id, new Map(), new Set())
 				return {

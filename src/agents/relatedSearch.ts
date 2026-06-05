@@ -1,6 +1,7 @@
 import Fuse from 'fuse.js'
 
-import { Retrieval, type EmbeddingInput } from './retrieval'
+import { Retrieval, type EmbeddingInput } from './retrieval.js'
+import type { CogCore } from '../setup.js'
 
 export type RelatedSearchCandidate<T> = {
 	item: T
@@ -56,6 +57,7 @@ export async function findRelatedItems<T>(args: {
 	minFuzzyMatchChars?: number
 	allowSemantic?: boolean
 	retrieval?: Retrieval
+	cog?: CogCore
 	semanticModel?: 'voyage-3.5'
 }): Promise<RelatedSearchResult<T>> {
 	const query = String(args.query ?? '').trim()
@@ -116,7 +118,7 @@ export async function findRelatedItems<T>(args: {
 		return { strategy: 'none', matches: [] }
 	}
 
-	const retrieval = args.retrieval ?? new Retrieval(args.semanticModel ?? 'voyage-3.5', true)
+	const retrieval = args.retrieval ?? new Retrieval(args.semanticModel ?? 'voyage-3.5', true, { cog: args.cog })
 	const semanticOptions = semanticCandidates.map((candidate) => candidate.semanticInput ?? {
 		type: 'text' as const,
 		text: String(candidate.semanticText ?? candidate.fuzzyText ?? candidate.exactTerms.join('\n')).trim(),

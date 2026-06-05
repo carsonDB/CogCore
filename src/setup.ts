@@ -6,27 +6,27 @@ import {
 	type AgentRoleModelInput,
 	type AgentRoleModelInputMap,
 	normalizeAgentRoleModelConfigs,
-} from './agents/modelRoles'
+} from './agents/modelRoles.js'
 import {
 	LLM,
 	OpenRouterProvider,
 	type LLMTransportConfig,
 	type MODEL_NAME,
 	type Provider,
-} from './agents/llm'
+} from './agents/llm.js'
 import {
 	clearApiSpecLoaders,
 	configureApiSpecLoaders,
 	registerApiSpecLoader,
 	type ApiSpecLoader,
-} from './agents/apiSpecRegistry'
+} from './agents/apiSpecRegistry.js'
 import {
 	type CogCoreMediaConfig,
-} from './agents/mediaConfig'
+} from './agents/mediaConfig.js'
 import {
 	normalizeEmbeddingConfig,
 	type CogCoreEmbeddingConfig,
-} from './agents/embeddingConfig'
+} from './agents/embeddingConfig.js'
 
 export type CogCoreRoleLLMInput = MODEL_NAME | (AgentRoleModelInput & {
 	transport?: CogCoreLLMTransportInput

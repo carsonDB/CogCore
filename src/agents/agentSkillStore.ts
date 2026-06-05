@@ -1,5 +1,6 @@
-import { parseJsonWithRepair } from './jsonUtils'
-import { findRelatedItems } from './relatedSearch'
+import { parseJsonWithRepair } from './jsonUtils.js'
+import { findRelatedItems } from './relatedSearch.js'
+import type { CogCore } from '../setup.js'
 
 export type AgentSkillEvidenceKind = 'successful-run' | 'successful-api-answer'
 
@@ -194,6 +195,7 @@ export async function searchAgentSkills(args: {
 	preferredAgentType?: string
 	includeAgentTypes?: string[]
 	limit?: number
+	cog?: CogCore
 }): Promise<AgentSkillItem[]> {
 	const query = normalizeText(args.query)
 	if (!query) return []
@@ -219,6 +221,7 @@ export async function searchAgentSkills(args: {
 			semanticText: buildRetrievalText(item),
 		})),
 		limit: Math.max(limit * 3, limit),
+		cog: args.cog,
 	})
 	if (result.matches.length === 0) return []
 	const strategyBoost = result.strategy === 'exact' ? 3 : result.strategy === 'fuzzy' ? 2 : result.strategy === 'semantic' ? 1 : 0

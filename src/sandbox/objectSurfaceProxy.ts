@@ -1,4 +1,4 @@
-import { isRecordValue } from '../validation/schemaUtils'
+import { isRecordValue } from '../validation/schemaUtils.js'
 
 type ObjectSurfaceProxyState = {
 	cache: WeakMap<object, unknown>

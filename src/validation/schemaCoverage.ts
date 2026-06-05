@@ -6,8 +6,8 @@ import {
 	getSchemaTypeName,
 	isRecordValue,
 	resolveEffectiveSchema,
-} from './schemaUtils'
-import { parseSchemaWithPosition } from './validationErrors'
+} from './schemaUtils.js'
+import { parseSchemaWithPosition } from './validationErrors.js'
 
 export type SchemaCoverageMaterializer = (
 	schema: z.ZodTypeAny,

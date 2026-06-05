@@ -434,19 +434,12 @@ The AI-facing API surface should live in explicit entry files named like:
 - `tasks.api.ts`
 - `assets.api.ts`
 
-These files should export the public functions, classes, types, and JSDoc that the agent is allowed to know. Keep implementation details outside the API entry where possible.
+These files should define the public functions, classes, types, and JSDoc that the agent is allowed to know, then expose the runnable API through a default-exported `AgentIndex` class. Keep implementation details outside the API entry where possible.
 
 Example:
 
 ```ts
-/**
- * AI-safe document editing API.
- */
-export interface DocumentEditorApi {
-	getSelectedSection(): DocumentSection
-	updateText(elementId: string, text: string): void
-	insertParagraph(args: { afterElementId: string; text: string }): void
-}
+import { AgentIndex } from 'cog-core/sandbox'
 
 export type DocumentSection = {
 	id: string
@@ -460,9 +453,54 @@ export type DocumentElement = {
 	name?: string
 	text?: string
 }
+
+/**
+ * Get the section currently selected by the user.
+ */
+export function getSelectedSection(): DocumentSection {
+	return hostDocument.getSelectedSection()
+}
+
+/**
+ * Replace text in one document element.
+ */
+export function updateText(elementId: string, text: string): void {
+	hostDocument.updateText(elementId, text)
+}
+
+/**
+ * Insert a paragraph after another element.
+ */
+export function insertParagraph(args: { afterElementId: string; text: string }): void {
+	hostDocument.insertParagraph(args)
+}
+
+type DocumentAgentGlobals = {
+	getSelectedSection: typeof getSelectedSection
+	updateText: typeof updateText
+	insertParagraph: typeof insertParagraph
+}
+
+export default class DocumentAgentIndex extends AgentIndex<
+	Record<string, never>,
+	DocumentAgentGlobals,
+	{ ok: true }
+> {
+	buildAPI(): DocumentAgentGlobals {
+		return {
+			getSelectedSection,
+			updateText,
+			insertParagraph,
+		}
+	}
+
+	toJSON() {
+		return { ok: true as const }
+	}
+}
 ```
 
-The generated API spec is used by `ApiAgent`, and `CodeAgent` calls `ApiAgent` internally when it needs exact API contracts.
+The API-spec generator reads the return type of `buildAPI()` to find the named globals available to sandboxed code. The generated API spec is used by `ApiAgent`, and `CodeAgent` calls `ApiAgent` internally when it needs exact API contracts.
 
 ## 11. Generate API Specs
 

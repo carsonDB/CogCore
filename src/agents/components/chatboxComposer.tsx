@@ -1,6 +1,6 @@
-import { addUsageStatsEntry } from '../usageStatsStore'
-import type { ChatAgent } from '../chatAgent'
-import type { ChatStatus } from '../chatTypes'
+import { addUsageStatsEntry } from '../usageStatsStore.js'
+import type { ChatAgent } from '../chatAgent.js'
+import type { ChatStatus } from '../chatTypes.js'
 import {
     CHAT_DRAFT_STORAGE_PREFIX,
     type PendingUserMessage,
@@ -17,11 +17,11 @@ import {
     useChatAgentSubscription,
     useResolvedImageDataUrlMap,
     writeStoredChatDraft,
-} from './chatboxShared'
-import { Button } from '../ui/button'
-import { Card } from '../ui/card'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
-import { Textarea } from '../ui/textarea'
+} from './chatboxShared.js'
+import { Button } from '../ui/button.js'
+import { Card } from '../ui/card.js'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu.js'
+import { Textarea } from '../ui/textarea.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IoAdd, IoArrowUp, IoChevronDown, IoChevronForward, IoClose, IoImageOutline, IoInformationCircleOutline, IoStop, IoTrashOutline } from 'react-icons/io5'
 

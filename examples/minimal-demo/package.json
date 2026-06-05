@@ -1,0 +1,19 @@
+{
+  "name": "minimal-demo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit",
+    "build:api-specs": "cog-core build-api-specs --root . --entry src/agents/documents.api.ts --outDir src/generated/api-specs",
+    "smoke": "tsx src/quick-start.ts"
+  },
+  "dependencies": {
+    "cog-core": "0.2.1",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.6",
+    "typescript": "^5.8.2"
+  }
+}

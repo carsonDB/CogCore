@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
-import { AgentBase, formatInstructionWithContext, type AgentConfig } from './agent'
-import { WorkerAgent } from './workerAgent'
-import type { ChatAgent } from './chatAgent'
-import type { ChatMessage, ToolState } from './chatTypes'
-import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
+import { AgentBase, formatInstructionWithContext, type AgentConfig } from './agent.js'
+import { WorkerAgent } from './workerAgent.js'
+import type { ChatAgent } from './chatAgent.js'
+import type { ChatMessage, ToolState } from './chatTypes.js'
+import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 type RecallAgentConfig = Pick<AgentConfig, 'cog' | 'session' | 'llm'> & {
 	historyMessages: ChatMessage[]

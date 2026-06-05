@@ -1,4 +1,4 @@
-import type { OpenAIMessage, OpenAIToolCall } from './llm'
+import type { OpenAIMessage, OpenAIToolCall } from './llm.js'
 
 export type ToolAIObject = { [key: string]: ToolAIResult | undefined }
 
@@ -65,7 +65,7 @@ export type ToolMessage = {
 	 * - The real bytes/URL are stored and resolved by `ChatAgentBackend` (OPFS/memory).
 	 * - If `upload=true`, the asset may be attached to the next model request for multimodal reasoning.
 	 */
-	assets?: Array<{ name: string; mimeType: string; upload?: boolean; kind?: 'image' | 'file' }>
+	assets?: Array<{ name: string; mimeType: string; upload?: boolean; kind?: 'image' | 'file'; url?: string }>
 }
 
 export type ToolWrittenOperation = 'add' | 'edit' | 'remove'

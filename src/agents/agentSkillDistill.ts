@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
-import type { ChatMessage } from './chatTypes'
-import type { AgentSkillDraft, AgentSkillEvidenceKind, AgentSkillMode } from './agentSkillStore'
-import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
+import type { ChatMessage } from './chatTypes.js'
+import type { AgentSkillDraft, AgentSkillEvidenceKind, AgentSkillMode } from './agentSkillStore.js'
+import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 export type AgentSkillDistillInput = {
 	agentType: string

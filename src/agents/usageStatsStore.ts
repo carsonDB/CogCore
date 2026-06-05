@@ -1,4 +1,4 @@
-import type { LLMStats } from './llm'
+import type { LLMStats } from './llm.js'
 
 export type UsageStatsMetadata = {
 	provider?: string

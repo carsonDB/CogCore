@@ -7,7 +7,7 @@ export type {
 	SandboxWorkerExecWithBuildApiResult,
 	WorkerRpcRequest,
 	WorkerRpcResponse,
-} from './sandboxTypes'
+} from './sandboxTypes.js'
 
 export type SandboxEntryPoint = string
 export type SandboxWorkerFactory = () => Worker
@@ -19,7 +19,7 @@ import type {
 	SandboxWorkerExecWithBuildApiResult,
 	WorkerRpcRequest,
 	WorkerRpcResponse,
-} from './sandboxTypes'
+} from './sandboxTypes.js'
 
 export class WorkerRpcError<TResult = unknown> extends Error {
 	readonly result?: TResult

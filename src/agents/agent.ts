@@ -1,4 +1,4 @@
-import { cloneDeepWith } from 'lodash'
+import lodash from 'lodash'
 import mime from 'mime'
 import { z } from 'zod'
 
@@ -11,13 +11,13 @@ import type {
 	LLMUsageMetadata,
 	OpenAIContent,
 	OpenAIMessage,
-} from './llm'
-import { LLM } from './llm'
-import { AgentBudgetManager, DEFAULT_AGENT_REQUEST_MAX_TOKENS, resolveAgentBudgetConfig } from './agentBudget'
-import type { AgentBudgetDecision } from './agentBudget'
-import { formatAgentSkillsForPrompt, searchAgentSkills, type AgentSkillEvidenceKind, type AgentSkillMode } from './agentSkillStore'
-import { parseJsonWithRepair } from './jsonUtils'
-import { isToolAIErrorResult } from './chatTypes'
+} from './llm.js'
+import { LLM } from './llm.js'
+import { AgentBudgetManager, DEFAULT_AGENT_REQUEST_MAX_TOKENS, resolveAgentBudgetConfig } from './agentBudget.js'
+import type { AgentBudgetDecision } from './agentBudget.js'
+import { formatAgentSkillsForPrompt, searchAgentSkills, type AgentSkillEvidenceKind, type AgentSkillMode } from './agentSkillStore.js'
+import { parseJsonWithRepair } from './jsonUtils.js'
+import { isToolAIErrorResult } from './chatTypes.js'
 import type {
 	AgentStatus,
 	ChatMessage,
@@ -29,15 +29,16 @@ import type {
 	ToolWrittenItem,
 	ToolWrittenOperation,
 	UserMessage,
-} from './chatTypes'
-import { registerDefaultTools } from './defaultTools'
-import { SubAgents } from './subAgents'
-import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
-import type { CogCore } from '../setup'
+} from './chatTypes.js'
+import { registerDefaultTools } from './defaultTools.js'
+import { SubAgents } from './subAgents.js'
+import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
+import type { CogCore } from '../setup.js'
 
 export type ImageNaturalSize = { width: number; height: number }
 
 const IMAGE_LOAD_TIMEOUT_MS = 1500
+const { cloneDeepWith } = lodash
 
 export type AgentMessageStoreConfig = {
 	namespace: string
@@ -821,7 +822,8 @@ function normalizeToolAsset(value: unknown): NonNullable<ToolMessage['assets']>[
 	if (!name || !mimeType) return undefined
 	const upload = typeof value.upload === 'boolean' ? value.upload : undefined
 	const kind = value.kind === 'image' || value.kind === 'file' ? value.kind : undefined
-	return { name, mimeType, upload, kind }
+	const url = typeof value.url === 'string' && value.url.trim() ? value.url.trim() : undefined
+	return { name, mimeType, upload, kind, url }
 }
 
 function mergeToolAssets(...groups: Array<ToolMessage['assets'] | undefined>): ToolMessage['assets'] {
@@ -832,7 +834,7 @@ function mergeToolAssets(...groups: Array<ToolMessage['assets'] | undefined>): T
 		for (const item of group) {
 			const normalized = normalizeToolAsset(item)
 			if (!normalized) continue
-			const key = [normalized.name, normalized.mimeType, normalized.kind ?? '', normalized.upload === true ? '1' : '0'].join('|')
+			const key = [normalized.name, normalized.mimeType, normalized.kind ?? '', normalized.upload === true ? '1' : '0', normalized.url ?? ''].join('|')
 			if (seen.has(key)) continue
 			seen.add(key)
 			out.push(normalized)
@@ -1888,7 +1890,7 @@ export class AgentBase {
 				.filter(a => a?.upload && typeof a?.mimeType === 'string' && a.mimeType.startsWith('image/'))
 				.map((a) => ({
 					name: String(a.name ?? '').trim(),
-					url: this.backend?.getAssetUploadUrl(String(a.name ?? '').trim()),
+					url: String(a.url ?? '').trim() || this.backend?.getAssetUploadUrl(String(a.name ?? '').trim()),
 				}))
 				.filter((a): a is { name: string; url: string } => Boolean(a.name && a.url))
 
@@ -2185,6 +2187,7 @@ export class AgentBase {
 			preferredAgentType: args.preferredAgentType,
 			includeAgentTypes: args.includeAgentTypes,
 			limit: args.limit,
+			cog: this.cog,
 		})
 		return formatAgentSkillsForPrompt(items)
 	}

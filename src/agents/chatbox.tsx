@@ -1,7 +1,7 @@
-import type { ChatAgent } from './chatAgent'
-import type { ChatStatus } from './chatTypes'
-import { ChatComposer, type ChatComposerMenuItem } from './components/chatboxComposer'
-import { ChatMessagesPane, NOOP_SCROLL_TO_BOTTOM } from './components/chatboxMessages'
+import type { ChatAgent } from './chatAgent.js'
+import type { ChatStatus } from './chatTypes.js'
+import { ChatComposer, type ChatComposerMenuItem } from './components/chatboxComposer.js'
+import { ChatMessagesPane, NOOP_SCROLL_TO_BOTTOM } from './components/chatboxMessages.js'
 import {
     type PendingUserMessage,
     formatChatCompletionNotificationBody,
@@ -10,8 +10,8 @@ import {
     isAbortLikeError,
     matchesPendingUserMessage,
     useChatAgentSubscription,
-} from './components/chatboxShared'
-import { notifyWhenHidden, primeHiddenTabNotifications } from './utils/browserNotifications'
+} from './components/chatboxShared.js'
+import { notifyWhenHidden, primeHiddenTabNotifications } from './utils/browserNotifications.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 export type ChatboxMenuItem = ChatComposerMenuItem

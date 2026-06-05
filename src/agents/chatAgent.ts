@@ -1,4 +1,4 @@
-import { LLM, type LLMStats, type OpenAIContent, type OpenAIMessage } from './llm'
+import { LLM, type LLMStats, type OpenAIContent, type OpenAIMessage } from './llm.js'
 import {
 	AgentBase,
 	type AgentConfig,
@@ -6,11 +6,11 @@ import {
 	type AgentInstructionContext,
 	AgentBackend,
 	type ImageNaturalSize,
-} from './agent'
-import { normalizeChatMarkdown } from './chatMarkdown'
-import type { ChatMessage, ChatStatus, PlanStep, ToolWrittenItem, UserMessage } from './chatTypes'
-import { registerPlanningTools } from './defaultTools'
-import { buildRecallAgentInstruction, getPriorHistoryMessages, RecallAgent, registerRecallTool } from './recallAgent'
+} from './agent.js'
+import { normalizeChatMarkdown } from './chatMarkdown.js'
+import type { ChatMessage, ChatStatus, PlanStep, ToolWrittenItem, UserMessage } from './chatTypes.js'
+import { registerPlanningTools } from './defaultTools.js'
+import { buildRecallAgentInstruction, getPriorHistoryMessages, RecallAgent, registerRecallTool } from './recallAgent.js'
 
 export type { ImageNaturalSize }
 export { AgentBackend as ChatAgentBackend }

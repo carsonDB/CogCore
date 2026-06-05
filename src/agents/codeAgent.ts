@@ -1,17 +1,17 @@
 import { z } from 'zod'
 
-import type { SandboxEntryPoint, SandboxWorkerFactory } from '../sandbox/core'
-import { SandboxClientCore } from '../sandbox/core'
+import type { SandboxEntryPoint, SandboxWorkerFactory } from '../sandbox/core.js'
+import { SandboxClientCore } from '../sandbox/core.js'
 import type {
 	SandboxBuildApiGlobalsSnapshotResult,
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerExecutionErrorDetails,
-} from '../sandbox/sandboxTypes'
-import { type AgentAssetStore, type AgentSession } from './agent'
-import type { CogCore } from '../setup'
-import { ApiAgent, type ApiAgentExtendGraph } from './apiAgent'
-import type { AgentBudgetDecision } from './agentBudget'
-import type { ApiSpecJson, ApiSpecLoader } from './apiSpecRegistry'
+} from '../sandbox/sandboxTypes.js'
+import { type AgentAssetStore, type AgentSession } from './agent.js'
+import type { CogCore } from '../setup.js'
+import { ApiAgent, type ApiAgentExtendGraph } from './apiAgent.js'
+import type { AgentBudgetDecision } from './agentBudget.js'
+import type { ApiSpecJson, ApiSpecLoader } from './apiSpecRegistry.js'
 import {
 	buildCodeAgentVerificationSummary,
 	hasCodeAgentVerificationFailure,
@@ -19,13 +19,13 @@ import {
 	type CodeAgentToolVerificationSummary,
 	type CodeAgentVerificationDetails,
 	type CodeAgentVerificationSummary,
-} from './codeAgentVerification'
-import { buildCodeSemanticSnapshot, type CodeSemanticSnapshot } from './codeSemanticSnapshot'
-import { applyContextHunkByContent, splitContextHunks } from './codeUtils'
-import { parseJsonWithRepair } from './jsonUtils'
-import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils'
-import { WorkerAgent } from './workerAgent'
-import type { LLM } from './llm'
+} from './codeAgentVerification.js'
+import { buildCodeSemanticSnapshot, type CodeSemanticSnapshot } from './codeSemanticSnapshot.js'
+import { applyContextHunkByContent, splitContextHunks } from './codeUtils.js'
+import { parseJsonWithRepair } from './jsonUtils.js'
+import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
+import { WorkerAgent } from './workerAgent.js'
+import type { LLM } from './llm.js'
 
 export type CodeAgentApiConfig = {
 	entryPoint: SandboxEntryPoint

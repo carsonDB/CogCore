@@ -1,13 +1,14 @@
-import { cloneDeep, isEqual } from "lodash";
+import lodash from "lodash";
 import { z } from 'zod';
-import { zodToJSONSchema } from './zodUtils';
-import type { AgentBase } from './agent'
-import { parseJsonWithRepair } from './jsonUtils'
-import { isAgentModelRole, type AgentModelRole } from './modelRoles'
-import { countEstimatedTokens } from './tokenUtils'
+import { zodToJSONSchema } from './zodUtils.js';
+import type { AgentBase } from './agent.js'
+import { parseJsonWithRepair } from './jsonUtils.js'
+import { isAgentModelRole, type AgentModelRole } from './modelRoles.js'
+import { countEstimatedTokens } from './tokenUtils.js'
 
 const MAX_INPUT_TOKENS = 10000
 const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions'
+const { cloneDeep, isEqual } = lodash
 
 
 export type OpenAIContent = (

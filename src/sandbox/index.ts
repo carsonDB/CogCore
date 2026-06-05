@@ -1,12 +1,12 @@
-export { cloneSandboxValue } from './cloneSandboxValue'
-export { createObjectSurfaceProxy } from './objectSurfaceProxy'
+export { cloneSandboxValue } from './cloneSandboxValue.js'
+export { createObjectSurfaceProxy } from './objectSurfaceProxy.js'
 export {
 	SandboxClientCore,
 	WorkerRpcClient,
 	WorkerRpcError,
 	type SandboxEntryPoint,
 	type SandboxWorkerFactory,
-} from './core'
+} from './core.js'
 export {
 	AgentIndex,
 	type SandboxBuildApiGlobalEntry,
@@ -24,10 +24,10 @@ export {
 	type SandboxWorkerHandlers,
 	type WorkerRpcRequest,
 	type WorkerRpcResponse,
-} from './sandboxTypes'
+} from './sandboxTypes.js'
 export {
 	installSandboxWorkerWithLoader,
 	type SandboxAgentLoader,
 	type SandboxAgentModule,
-} from './sandbox.worker'
-export { installSingleEntrySandboxWorker } from './workerAdapters'
+} from './sandbox.worker.js'
+export { installSingleEntrySandboxWorker } from './workerAdapters.js'

@@ -5,8 +5,8 @@ import {
 	resolveApiSpecInput,
 	type ApiSpecJson,
 	type ApiSpecLoader,
-} from '../agents/apiSpecRegistry'
-import { formatNumberedIssueList, toValidationInputPreview } from '../validation/validationDiagnostics'
+} from '../agents/apiSpecRegistry.js'
+import { formatNumberedIssueList, toValidationInputPreview } from '../validation/validationDiagnostics.js'
 import type {
 	GuardCacheEntry,
 	RootSelector,
@@ -14,7 +14,7 @@ import type {
 	RuntimeObjectSpec,
 	ValidationIssue,
 	ValidationResult,
-} from './coreTypes'
+} from './coreTypes.js'
 import {
 	buildObjectSpecFromMembers,
 	getSingleNonNullableUnionBranch,
@@ -26,7 +26,7 @@ import {
 	selectRuntimeWrappableBranchForProperty,
 	shouldWrapTypeNode,
 	unwrapTypeNode,
-} from './typeAnalysis'
+} from './typeAnalysis.js'
 
 export type CodeAgentApiSpecJson = ApiSpecJson & {
 	nodes: Array<{

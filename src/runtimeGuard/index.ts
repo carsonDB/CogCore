@@ -4,10 +4,10 @@ export {
 	wrapGlobalsWithRuntimeTypeGuard,
 	type CodeAgentApiSpecJson,
 	type RuntimeGuard,
-} from './runtimeTypeGuard'
+} from './runtimeTypeGuard.js'
 export {
 	clearApiSpecLoaders,
 	configureApiSpecLoaders,
 	registerApiSpecLoader,
 	type ApiSpecLoader,
-} from '../agents/apiSpecRegistry'
+} from '../agents/apiSpecRegistry.js'

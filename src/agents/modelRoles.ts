@@ -1,4 +1,4 @@
-import type { LLMProviderName, LLMTransportConfig, MODEL_NAME } from './llm'
+import type { LLMProviderName, LLMTransportConfig, MODEL_NAME } from './llm.js'
 
 export const AGENT_MODEL_ROLE_ORDER = ['chat', 'execute', 'text'] as const
 

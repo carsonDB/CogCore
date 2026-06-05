@@ -1,6 +1,6 @@
 import { z, ZodError } from 'zod'
 
-import { formatNumberedIssueList, toValidationInputPreview } from './validationDiagnostics'
+import { formatNumberedIssueList, toValidationInputPreview } from './validationDiagnostics.js'
 import {
 	getArrayElementSchema,
 	getObjectShape,
@@ -8,7 +8,7 @@ import {
 	isRecordValue,
 	unwrapSchema,
 	type UnknownSchemaKeyIssue,
-} from './schemaUtils'
+} from './schemaUtils.js'
 
 function buildZodErrorIssues(error: ZodError, position?: string): string[] {
 	return error.issues.flatMap((issue) => {

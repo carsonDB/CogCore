@@ -1,5 +1,5 @@
-import { parseJsonWithRepair } from './jsonUtils'
-import type { EmbeddingInput, RETRIEVAL_MODELS } from './retrieval'
+import { parseJsonWithRepair } from './jsonUtils.js'
+import type { EmbeddingInput, RETRIEVAL_MODELS } from './retrieval.js'
 
 export type EmbeddingInputType = 'document' | 'query'
 export type CogCoreEmbeddingProvider = 'openrouter' | 'voyage'

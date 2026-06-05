@@ -1,6 +1,6 @@
-import type { APIGraphNode, APIGraphRelationship } from './API'
-import { normalizeGraphNodesForSize } from './apiGraphNodeSize.ts'
-import { expandRuntimeSchemaGraphNodes } from './runtimeSchemaUtils'
+import type { APIGraphNode, APIGraphRelationship } from './API.js'
+import { normalizeGraphNodesForSize } from './apiGraphNodeSize.js'
+import { expandRuntimeSchemaGraphNodes } from './runtimeSchemaUtils.js'
 
 function mergeDocs(baseDoc?: string, extendDoc?: string): string | undefined {
     const base = typeof baseDoc === 'string' ? baseDoc.trim() : ''

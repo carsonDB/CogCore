@@ -1,4 +1,4 @@
-import { truncateTextToTokenLimit } from './tokenUtils'
+import { truncateTextToTokenLimit } from './tokenUtils.js'
 
 function stripOuterBlankLines(s: string): string {
 	const lines = s.split('\n')

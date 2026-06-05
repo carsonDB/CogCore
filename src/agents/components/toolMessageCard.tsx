@@ -1,6 +1,6 @@
 import React from 'react'
 import { IoChevronDown, IoChevronForward } from 'react-icons/io5'
-import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle'
+import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle.js'
 
 export type ToolMessageCardStatus = 'running' | 'success' | 'failure' | 'default'
 

@@ -1,5 +1,5 @@
-import type { APIGraphEdge, APIGraphNode, APIGraphRelationship } from './API'
-import { countEstimatedPayloadTokens } from './tokenUtils'
+import type { APIGraphEdge, APIGraphNode, APIGraphRelationship } from './API.js'
+import { countEstimatedPayloadTokens } from './tokenUtils.js'
 
 export const API_GRAPH_NODE_TOKEN_LIMIT = 2500
 

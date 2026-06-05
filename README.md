@@ -29,12 +29,12 @@ npm install cog-core
 Create a CogCore runtime, then create a chat agent and add tools from your app. Different roles can use different models, so user chat, execution, and lightweight text work can each optimize for the job:
 
 ```ts
-import { ChatAgent, createCogCore } from 'cog-core'
+import { ChatAgent, OpenRouterProvider, createCogCore } from 'cog-core'
 import { z } from 'zod'
 
 const cog = createCogCore({
 	llm: {
-		transport: { baseUrl: '/ai' },
+		provider: new OpenRouterProvider({ apiKey: process.env.OPENROUTER_API_KEY }),
 		roles: {
 			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
 			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
@@ -65,9 +65,9 @@ agent.addTool({
 })
 ```
 
-`transport` is not required by `createCogCore(...)`. The quick start includes `transport: { baseUrl: '/ai' }` because browser apps usually route model requests through a host relay instead of exposing provider credentials. Omit `transport` when the provider can call the model service directly, such as in a server-side setup with `new OpenRouterProvider({ apiKey })`.
-
 For a complete walkthrough with the built-in `Chatbox`, custom chat UI integration, worker agents, API-aware code execution, and custom tools, see the [developer tutorial](docs/developer-tutorial.md).
+
+For a backend-free package smoke test, see [the minimal demo](examples/minimal-demo). It uses a tiny fake provider, so it does not require provider credentials.
 
 ## Overall Structure
 
@@ -120,7 +120,7 @@ You can also create your own worker agents for product-specific jobs, such as a 
 
 ### Runtime
 
-`createCogCore(...)` creates the local runtime context shared by agents. It stores the LLM provider, role models, optional role transports, optional embedding and media configuration, and optional API spec loaders. It does not contain your UI, database, permission model, or application API implementation.
+`createCogCore(...)` creates the local runtime context shared by agents. It stores the LLM provider, role models, optional embedding and media configuration, and optional API spec loaders. It does not contain your UI, database, permission model, or application API implementation.
 
 ### Model Roles
 

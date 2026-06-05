@@ -1,6 +1,6 @@
-import { LLM, type LLMTransportConfig, type MODEL_NAME } from './llm'
-import { WorkerAgent } from './workerAgent'
-import { formatInstructionWithContext, type AgentConfig } from './agent'
+import { LLM, type LLMTransportConfig, type MODEL_NAME } from './llm.js'
+import { WorkerAgent } from './workerAgent.js'
+import { formatInstructionWithContext, type AgentConfig } from './agent.js'
 
 type ResearchAgentConfig = Pick<AgentConfig, 'cog' | 'session' | 'llm'> & {
 	llm?: LLM

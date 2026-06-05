@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { addUsageStatsEntry } from '../agents/usageStatsStore'
+import { addUsageStatsEntry } from '../agents/usageStatsStore.js'
 
 describe('usageStatsStore metadata', () => {
 	it('returns metadata-enriched entries even when IndexedDB is unavailable', async () => {

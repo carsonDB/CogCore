@@ -1,9 +1,9 @@
-import type { ChatAgent } from '../chatAgent'
-import { normalizeChatMarkdown } from '../chatMarkdown'
-import { getToolAIErrorText, type ChatMessage, type RunningTool, type ToolMessage, type ToolStateTreeNode, type ToolWrittenOperation } from '../chatTypes'
-import { ToolMessageCard } from './toolMessageCard'
-import { ToolStateTreeView } from './toolStateTreeView'
-import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle'
+import type { ChatAgent } from '../chatAgent.js'
+import { normalizeChatMarkdown } from '../chatMarkdown.js'
+import { getToolAIErrorText, type ChatMessage, type RunningTool, type ToolMessage, type ToolStateTreeNode, type ToolWrittenOperation } from '../chatTypes.js'
+import { ToolMessageCard } from './toolMessageCard.js'
+import { ToolStateTreeView } from './toolStateTreeView.js'
+import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle.js'
 import {
     CHAT_MESSAGE_PAGE_SIZE,
     type PendingUserMessage,
@@ -19,11 +19,11 @@ import {
     normalizeImageList,
     useAutoResizeTextarea,
     useChatAgentSubscription,
-} from './chatboxShared'
-import { Button } from '../ui/button'
-import { Card } from '../ui/card'
-import { ScrollArea } from '../ui/scroll-area'
-import { Textarea } from '../ui/textarea'
+} from './chatboxShared.js'
+import { Button } from '../ui/button.js'
+import { Card } from '../ui/card.js'
+import { ScrollArea } from '../ui/scroll-area.js'
+import { Textarea } from '../ui/textarea.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IoAdd, IoArrowUp, IoChevronDown, IoChevronForward, IoCreateOutline, IoRefreshOutline, IoTrashOutline } from 'react-icons/io5'
 import ReactMarkdown from 'react-markdown'

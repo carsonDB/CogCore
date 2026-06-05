@@ -1,9 +1,9 @@
-import { LLM } from './llm'
+import { LLM } from './llm.js'
 import { z } from 'zod'
 
-import type { AgentBudgetDecision } from './agentBudget'
-import { addAgentSkillItems } from './agentSkillStore'
-import type { AgentSkillDraft } from './agentSkillStore'
+import type { AgentBudgetDecision } from './agentBudget.js'
+import { addAgentSkillItems } from './agentSkillStore.js'
+import type { AgentSkillDraft } from './agentSkillStore.js'
 import {
 	buildSkillDistillPrompt,
 	DISTILL_AGENT_SYSTEM_PROMPT,
@@ -11,13 +11,13 @@ import {
 	type DistilledSkillResponse,
 	distilledSkillSchema,
 	normalizeDistilledSkillItem,
-} from './agentSkillDistill'
+} from './agentSkillDistill.js'
 import {
 	AgentBase,
 	type AgentConfig,
 	type AgentInstructionInput,
-} from './agent'
-import type { ToolAIResult, ToolState } from './chatTypes'
+} from './agent.js'
+import type { ToolAIResult, ToolState } from './chatTypes.js'
 
 const DEFAULT_RETURN_TOOL_PROMPT = 'Call return({ response }) to stop the agent and hand the final response back to the caller.'
 const MAX_RETURN_TOOL_REMINDER_RETRIES = 3
@@ -27,7 +27,7 @@ type WorkerAgentToolContext = {
 	stopSignal: AbortSignal
 	setToolState: (state?: ToolState | null) => void
 	setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
-	subAgent: import('./agent').SubAgentHelper
+	subAgent: import('./agent.js').SubAgentHelper
 }
 
 export type WorkerAgentReturnCallbackResult = {

@@ -1,4 +1,4 @@
-import type { LLMMaxToolCallingUpdate, LLMStats } from './llm'
+import type { LLMMaxToolCallingUpdate, LLMStats } from './llm.js'
 
 export const DEFAULT_AGENT_REQUEST_MAX_TOKENS = 1e7
 

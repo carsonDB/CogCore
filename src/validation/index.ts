@@ -1,16 +1,16 @@
 export {
 	buildSchemaCoverageProbe,
 	type SchemaCoverageMaterializer,
-} from './schemaCoverage'
+} from './schemaCoverage.js'
 export {
 	buildValidationError,
 	parseSchemaWithPosition,
-} from './validationErrors'
+} from './validationErrors.js'
 export {
 	createSchemaProxy,
 	type CreateSchemaProxyOptions,
-} from './zodSchemaProxy'
+} from './zodSchemaProxy.js'
 export {
 	formatNumberedIssueList,
 	toValidationInputPreview,
-} from './validationDiagnostics'
+} from './validationDiagnostics.js'

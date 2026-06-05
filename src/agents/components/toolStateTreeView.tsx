@@ -1,7 +1,7 @@
 import React from 'react'
-import type { ToolStateTreeNode } from '../chatTypes'
+import type { ToolStateTreeNode } from '../chatTypes.js'
 import { IoChevronDown, IoChevronForward } from 'react-icons/io5'
-import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle'
+import { getTextFlowStyle, TEXT_FLOW_KEYFRAMES } from './textFlowStyle.js'
 
 function TreeDot(props: { status?: ToolStateTreeNode['status']; className?: string }) {
     const { status } = props

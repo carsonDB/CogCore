@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
-import type { LLM } from './llm'
-import { AgentBase, formatInstructionWithContext, type AgentBackend, type AgentConfig } from './agent'
-import { WorkerAgent } from './workerAgent'
-import type { ChatMessage, ToolMessage } from './chatTypes'
-import type { CogCoreMediaConfig, MediaImageResult } from './mediaConfig'
+import type { LLM } from './llm.js'
+import { AgentBase, formatInstructionWithContext, type AgentBackend, type AgentConfig } from './agent.js'
+import { WorkerAgent } from './workerAgent.js'
+import type { ChatMessage, ToolMessage } from './chatTypes.js'
+import type { CogCoreMediaConfig, MediaImageResult } from './mediaConfig.js'
 
 type MediaAgentConfig = Pick<AgentConfig, 'cog' | 'session' | 'llm'> & {
 	llm?: LLM

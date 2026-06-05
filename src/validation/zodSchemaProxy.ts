@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-import { parseSchemaWithPosition } from './validationErrors'
-import { isRecordValue, resolveChildSchema } from './schemaUtils'
+import { parseSchemaWithPosition } from './validationErrors.js'
+import { isRecordValue, resolveChildSchema } from './schemaUtils.js'
 
 type SchemaProxyState = {
 	cache: WeakMap<object, Map<z.ZodTypeAny, unknown>>
