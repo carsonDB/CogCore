@@ -5,10 +5,8 @@ import {
     CHAT_DRAFT_STORAGE_PREFIX,
     type PendingUserMessage,
     fileToDataUrl,
-    formatTotalCost,
     getComposerChatAgentSnapshotSignature,
     hasAnyStats,
-    ClickPopover,
     HoverTooltip,
     isAbortLikeError,
     readStoredChatDraft,
@@ -23,7 +21,7 @@ import { Card } from '../ui/card.js'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu.js'
 import { Textarea } from '../ui/textarea.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { IoAdd, IoArrowUp, IoChevronDown, IoChevronForward, IoClose, IoImageOutline, IoInformationCircleOutline, IoStop, IoTrashOutline } from 'react-icons/io5'
+import { IoAdd, IoArrowUp, IoChevronDown, IoChevronForward, IoClose, IoImageOutline, IoStop, IoTrashOutline } from 'react-icons/io5'
 
 export type ChatComposerMenuItem = {
     key: string
@@ -43,7 +41,6 @@ function ChatComposerForm(props: {
     onNew?: () => void
     menuItems?: ChatComposerMenuItem[]
     agentStatus?: string
-    stats?: { inputTokens: number; outputTokens: number; cached_tokens?: number; totalCost: number }
     planSteps?: Array<{ title: string; description: string; completed?: boolean }>
     currentPlanStep?: number
     disabled?: boolean
@@ -61,7 +58,6 @@ function ChatComposerForm(props: {
         onNew,
         menuItems = [],
         agentStatus = 'idle',
-        stats,
         planSteps,
         currentPlanStep,
         disabled = false,
@@ -175,7 +171,7 @@ function ChatComposerForm(props: {
                 <div className="absolute top-2 inset-x-0 z-10 px-2">
                     <button
                         type="button"
-                        className="stepBar relative flex h-6 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-full border border-sky-300/70 bg-sky-50 px-3 text-left text-sky-950 shadow-sm transition-colors hover:border-sky-400/80 hover:bg-sky-100/80"
+                        className="stepBar relative flex h-6 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-full border border-sky-300/70 bg-sky-50 px-3 text-left text-sky-950 shadow-sm transition-colors"
                         aria-label={planExpanded ? 'Collapse plan' : 'Expand plan'}
                         aria-expanded={planExpanded}
                         onClick={() => setPlanExpanded((current) => !current)}
@@ -297,31 +293,7 @@ function ChatComposerForm(props: {
                     </DropdownMenuContent>
                 </DropdownMenu>
 
-                <div className="flex min-w-0 flex-1 items-center justify-end px-1">
-                    {hasAnyStats(stats) ? (
-                        <ClickPopover
-                            widthPx={260}
-                            maxHeightVh={26}
-                            side="top"
-                            trigger={
-                                <div className="flex min-w-0 items-center justify-center text-muted-foreground">
-                                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-full border border-slate-300/80 bg-white/80 shadow-sm" aria-label="Message stats">
-                                        <IoInformationCircleOutline />
-                                    </Button>
-                                </div>
-                            }
-                            content={
-                                <div className="text-left text-xs leading-snug whitespace-pre-wrap">
-                                    <div className="font-medium">Message stats</div>
-                                    <div className="opacity-80">Input tokens: {stats?.inputTokens ?? 0}</div>
-                                    <div className="opacity-80">Output tokens: {stats?.outputTokens ?? 0}</div>
-                                    <div className="opacity-80">Cached tokens: {stats?.cached_tokens ?? 0}</div>
-                                    <div className="opacity-80">Total cost: ${formatTotalCost(stats?.totalCost)}</div>
-                                </div>
-                            }
-                        />
-                    ) : null}
-                </div>
+                <div className="min-w-0 flex-1" />
 
                 <Button
                     type="button"
@@ -604,7 +576,6 @@ export function ChatComposer(props: {
                 onNew={doNew}
                 menuItems={menuItems}
                 agentStatus={agentStatus}
-                stats={effectiveStats}
                 planSteps={planSteps}
                 currentPlanStep={currentPlanStep}
                 placeholder={placeholder}
