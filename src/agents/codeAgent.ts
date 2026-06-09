@@ -141,29 +141,8 @@ function parseJsonText(text: string): unknown {
 	}
 }
 
-type ApiSpecificationQuestion = {
-	question: string
-}
-
 function normalizeApiQuestion(question: string): string {
 	return String(question ?? '').trim()
-}
-
-function buildApiAgentPrompt(args: ApiSpecificationQuestion): string {
-	const question = normalizeApiQuestion(args.question)
-
-	return [
-		'Answer only the exact API question needed for the current coding task.',
-		'Stay narrow. Prefer the smallest number of lookups that can answer the question.',
-		'Focus on public API names, types, signatures, exact paths, and how to use them.',
-		'Return a compact JSON object with only the relevant fields from: answer, exact_paths, minimal_pattern, runtime_caveats.',
-		'Use exact_paths for exact property paths, method names, or writable field names when relevant.',
-		'Use minimal_pattern for the smallest valid usage pattern when relevant.',
-		'Use runtime_caveats only for verified caveats that can change the next coding step.',
-		'Do not explore adjacent APIs, internal implementation details, private helpers, or XML internals unless the question explicitly asks for them.',
-		'If the public API does not expose the requested capability, say that briefly instead of inferring hidden methods.',
-		question ? `Question:\n${question}` : '',
-	].filter(Boolean).join('\n\n')
 }
 
 function buildExecutionErrorMessage(args: {
@@ -301,9 +280,6 @@ export class CodeAgent extends WorkerAgent {
 			}).strict(),
 			callback: async ({ question }, { subAgent }) => {
 				const normalizedQuestion = normalizeApiQuestion(question)
-				const promptArgs = {
-					question: normalizedQuestion,
-				}
 				const extendGraph = this.api.getExtendGraph
 					? await Promise.resolve(this.api.getExtendGraph())
 					: undefined
@@ -316,8 +292,7 @@ export class CodeAgent extends WorkerAgent {
 				})
 				subAgent?.create({ agent: () => specificationAgent })
 				specificationAgent.clear()
-				const prompt = buildApiAgentPrompt(promptArgs)
-				const { resultText } = await specificationAgent.sendInstruction(prompt)
+				const { resultText } = await specificationAgent.sendInstruction(normalizedQuestion)
 				const returnedValue = typeof (specificationAgent as { getReturnedValue?: <T = unknown>() => T | undefined }).getReturnedValue === 'function'
 					? specificationAgent.getReturnedValue<unknown>()
 					: undefined
@@ -339,13 +314,13 @@ export class CodeAgent extends WorkerAgent {
 			parameters: z.object({
 				code: z.string().min(1, 'code is required'),
 			}).strict(),
-			callback: async ({ code }, { setToolState }) => {
+			callback: async ({ code }, { setToolState, stopSignal }) => {
 				const nextCode = String(code)
 				const codeLines = nextCode.split('\n')
 				this.authoredSource = nextCode
 				setToolState({ forUser: 'Writing code...', path: ['write_code'] })
 				try {
-					const preflightFailure = await this.getToolPreflightFailure(nextCode, 'write_code')
+					const preflightFailure = await this.getToolPreflightFailure(nextCode, 'write_code', { signal: stopSignal })
 					if (preflightFailure) {
 						this.executionResult = preflightFailure
 						return {
@@ -362,7 +337,7 @@ export class CodeAgent extends WorkerAgent {
 							},
 						}
 					}
-					const test = await this.testForTool(nextCode)
+					const test = await this.testForTool(nextCode, { signal: stopSignal })
 					return {
 						forUser: test.enabled && !test.success
 							? `Code updated (${codeLines.length} lines). Test failed, but the new code was kept.`
@@ -390,7 +365,7 @@ export class CodeAgent extends WorkerAgent {
 			parameters: z.object({
 				hunks: z.array(z.string().min(1, 'Each hunk must be non-empty')).min(1, 'Provide at least one hunk'),
 			}).strict(),
-			callback: async ({ hunks }, { setToolState }) => {
+			callback: async ({ hunks }, { setToolState, stopSignal }) => {
 				const code = this.authoredSource ?? ''
 				if (!code) {
 					throw new Error('edit_code requires non-empty current code. Use write_code first.')
@@ -424,7 +399,7 @@ export class CodeAgent extends WorkerAgent {
 				const updatedMetadata = this.getCodeBufferMetadata(updatedCode)
 				setToolState({ forUser: 'Editing code...', path: ['edit_code'] })
 				try {
-					const preflightFailure = await this.getToolPreflightFailure(updatedCode, 'edit_code')
+					const preflightFailure = await this.getToolPreflightFailure(updatedCode, 'edit_code', { signal: stopSignal })
 					if (preflightFailure) {
 						this.executionResult = preflightFailure
 						return {
@@ -442,7 +417,7 @@ export class CodeAgent extends WorkerAgent {
 							},
 						}
 					}
-					const test = await this.testForTool(updatedCode)
+					const test = await this.testForTool(updatedCode, { signal: stopSignal })
 					return {
 						forUser: test.enabled && !test.success
 							? `Code edited (${appliedHunks} hunk${appliedHunks === 1 ? '' : 's'}). Test failed, but the edited code was kept.`
@@ -568,20 +543,22 @@ export class CodeAgent extends WorkerAgent {
 		)
 	}
 
-	private async assertSourceForTool(code: string, sourceName: string): Promise<void> {
+	private async assertSourceForTool(code: string, sourceName: string, options?: { signal?: AbortSignal }): Promise<void> {
 		await this.assertSandboxJavaScriptSource(
 			code,
 			sourceName,
 			this.initialBuildApiPayload ?? this.buildApiPayload,
+			options ?? { signal: this.stopController.signal },
 		)
 	}
 
 	private async getToolPreflightFailure(
 		code: string,
 		sourceName: string,
+		options?: { signal?: AbortSignal },
 	): Promise<CodeAgentVerificationSummary | undefined> {
 		try {
-			await this.assertSourceForTool(code, sourceName)
+			await this.assertSourceForTool(code, sourceName, options)
 			return undefined
 		} catch (error) {
 			return buildCodeAgentVerificationSummary({
@@ -592,12 +569,12 @@ export class CodeAgent extends WorkerAgent {
 		}
 	}
 
-	private async assertSandboxJavaScriptSource(code: string, sourceName: string, buildApiPayload: unknown): Promise<void> {
+	private async assertSandboxJavaScriptSource(code: string, sourceName: string, buildApiPayload: unknown, options?: { signal?: AbortSignal }): Promise<void> {
 		try {
 			const result = await this.execute({
 				code,
 				payload: buildApiPayload,
-			})
+			}, options)
 			if (!result.error) return
 			throw new CodeAgentExecutionError(
 				[
@@ -735,7 +712,7 @@ export class CodeAgent extends WorkerAgent {
 		return lines.join('\n')
 	}
 
-	private async testForTool(code: string): Promise<CodeAgentToolVerificationSummary> {
+	private async testForTool(code: string, options?: { signal?: AbortSignal }): Promise<CodeAgentToolVerificationSummary> {
 		const enabled = typeof this.testCallback === 'function'
 		if (!enabled) {
 			this.executionResult = undefined
@@ -748,7 +725,9 @@ export class CodeAgent extends WorkerAgent {
 
 		this.executionResult = undefined
 		try {
+			options?.signal?.throwIfAborted?.()
 			const testResult = await this.testGeneratedCode(code)
+			options?.signal?.throwIfAborted?.()
 			const normalized = buildCodeAgentVerificationSummary({
 				stage: 'test',
 				success: !hasCodeAgentVerificationFailure(normalizeCodeAgentVerificationDetails(testResult)),
@@ -819,6 +798,7 @@ export class CodeAgent extends WorkerAgent {
 	}
 
 	private toCodeAgentExecutionError(error: unknown): CodeAgentExecutionError {
+		if (error instanceof CodeAgentExecutionError) return error
 		const message = error instanceof Error ? error.message : String(error)
 		if (error && typeof error === 'object') {
 			const result = (error as { result?: unknown }).result
@@ -967,10 +947,11 @@ export class CodeAgent extends WorkerAgent {
 		payload: unknown
 		originalCode?: string
 		mode: CodeAgentRunMode
-	}): Promise<{ code: string; result: SandboxWorkerExecWithBuildApiResult }> {
+	}): Promise<{ code: string; result: SandboxWorkerExecWithBuildApiResult; resultText?: string }> {
 		this.initialBuildApiPayload = args.payload
 		const mode = args.mode
 		this.operationMode = mode
+		let latestExecutionResult: SandboxWorkerExecWithBuildApiResult | undefined
 		const { code } = await this.generate({
 			instruction: args.instruction,
 			originalCode: args.originalCode,
@@ -981,7 +962,8 @@ export class CodeAgent extends WorkerAgent {
 				const executeResult = await this.execute({
 					code: nextCode,
 					payload: args.payload,
-				})
+				}, { signal: this.stopController.signal })
+				latestExecutionResult = executeResult
 				return this.extractTestResultFromExecuteResult(executeResult)
 			},
 		}).finally(() => {
@@ -990,17 +972,38 @@ export class CodeAgent extends WorkerAgent {
 
 		let result: SandboxWorkerExecWithBuildApiResult
 		try {
+			if (latestExecutionResult && this.isSandboxWorkerExecWithBuildApiResult(latestExecutionResult) && !latestExecutionResult.error) {
+				return {
+					code,
+					result: latestExecutionResult,
+					resultText: this.returnState?.resultText,
+				}
+			}
 			result = await this.execute({
 				code,
 				payload: args.payload,
-			})
+			}, { signal: this.stopController.signal })
 			if (!this.isSandboxWorkerExecWithBuildApiResult(result)) {
 				throw new Error('CodeAgent.getCodeExecutionResult: sandbox execution returned invalid result shape.')
+			}
+			if (result.error) {
+				throw new CodeAgentExecutionError(
+					buildExecutionErrorMessage({
+						entryPoint: this.api.entryPoint,
+						error: result.error,
+						fallbackMessage: result.error.message,
+					}),
+					{
+						entryPoint: this.api.entryPoint,
+						error: result.error,
+						result,
+					},
+				)
 			}
 		} catch (error) {
 			throw this.toCodeAgentExecutionError(error)
 		}
-		return { code, result }
+		return { code, result, resultText: this.returnState?.resultText }
 	}
 }
 

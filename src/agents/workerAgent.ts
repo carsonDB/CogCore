@@ -3,15 +3,6 @@ import { z } from 'zod'
 
 import type { AgentBudgetDecision } from './agentBudget.js'
 import { addAgentSkillItems } from './agentSkillStore.js'
-import type { AgentSkillDraft } from './agentSkillStore.js'
-import {
-	buildSkillDistillPrompt,
-	DISTILL_AGENT_SYSTEM_PROMPT,
-	type AgentSkillDistillInput,
-	type DistilledSkillResponse,
-	distilledSkillSchema,
-	normalizeDistilledSkillItem,
-} from './agentSkillDistill.js'
 import {
 	AgentBase,
 	type AgentConfig,
@@ -22,6 +13,7 @@ import type { ToolAIResult, ToolState } from './chatTypes.js'
 const DEFAULT_RETURN_TOOL_PROMPT = 'Call return({ response }) to stop the agent and hand the final response back to the caller.'
 const MAX_RETURN_TOOL_REMINDER_RETRIES = 3
 const DEFAULT_MAX_REJECTED_RETURNS = 3
+const DEFAULT_RETURN_PARAMETERS = z.unknown()
 
 type WorkerAgentToolContext = {
 	stopSignal: AbortSignal
@@ -83,6 +75,7 @@ export class WorkerAgent extends AgentBase {
 	#returnedValue?: unknown
 	#rejectedReturnCount = 0
 	#returnToolRegistered = false
+	#returnToolKind?: 'default' | 'custom'
 	readonly #skillConfig?: AgentSkillConfig
 
 	constructor(args: WorkerAgentConfig) {
@@ -99,13 +92,16 @@ export class WorkerAgent extends AgentBase {
 	}
 
 	protected override hasReturnTool(): boolean {
-		const tools = this.turnToolRegistry ?? this.llm.tools
-		return tools.some((tool) => tool.name === 'return')
+		return this.hasRegisteredReturnTool(this.turnToolRegistry ?? this.llm.tools)
+			|| this.hasRegisteredReturnTool(this.llm.tools)
+			|| this.#returnToolKind === undefined
 	}
 
 	protected override restrictToolsToReturnOnly(): void {
-		const tools = this.turnToolRegistry ?? this.llm.tools
-		const returnTool = tools.find((tool) => tool.name === 'return')
+		if (!this.hasRegisteredReturnTool(this.turnToolRegistry ?? this.llm.tools)) {
+			this.ensureReturnTool({ updatePrompt: false })
+		}
+		const returnTool = this.llm.tools.find((tool) => tool.name === 'return')
 		if (!returnTool) return
 		this.llm.tools = [returnTool]
 	}
@@ -125,26 +121,48 @@ export class WorkerAgent extends AgentBase {
 	protected override async buildInitialInstructionContext(instruction: string): Promise<string | undefined> {
 		const skillConfig = this.#skillConfig
 		if (!skillConfig?.preloadInitialContext) return undefined
-		return await this.buildSkillContext({
-			instruction,
-			entryPoint: this.resolveSkillEntryPoint(),
-			preferredAgentType: skillConfig.agentType,
-			mode: this.getSkillOperationMode(),
-			limit: 4,
-		})
+		const normalizedInstruction = this.normalizeInstructionForSkills(instruction)
+		if (!normalizedInstruction) return undefined
+		if (!this.hasSkillAgentRuntime()) {
+			return await this.buildSkillContext({
+				instruction: normalizedInstruction,
+				entryPoint: this.resolveSkillEntryPoint(),
+				preferredAgentType: skillConfig.agentType,
+				mode: this.getSkillOperationMode(),
+				limit: 4,
+			})
+		}
+		try {
+			const { SkillAgent } = await import('./skillAgent.js')
+			const skillAgent = new SkillAgent({
+				cog: this.cog,
+				session: this.session,
+				llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
+			})
+			return await skillAgent.load({
+				instruction: normalizedInstruction,
+				entryPoint: this.resolveSkillEntryPoint(),
+				preferredAgentType: skillConfig.agentType,
+				mode: this.getSkillOperationMode(),
+				limit: 4,
+			})
+		} catch (error) {
+			if (this.debugEnabled) console.warn(`[${this.constructor.name}] Failed to load learned skills.`, {
+				entryPoint: this.resolveSkillEntryPoint(),
+				error,
+			})
+			return undefined
+		}
 	}
 
 	async sendInstruction(instruction: string, context?: AgentInstructionInput): Promise<WorkerAgentInstructionResult> {
-		if (this.#skillConfig && !this.hasReturnTool()) {
-			throw new Error(`${this.constructor.name}: skill distillation requires onReturn.`)
-		}
 		this.startInstructionRun()
 		this.clearReturnedValue()
 		const msg = await this.buildUserInstructionMessage(instruction, context)
 		let result = await this.sendPreparedInstruction(msg)
 
 		let retryCount = 0
-		while (this.hasReturnTool() && this.getReturnedValue() === undefined) {
+		while (this.hasReturnTool() && this.shouldRequireReturnBeforeFinish() && this.getReturnedValue() === undefined) {
 			if (retryCount >= MAX_RETURN_TOOL_REMINDER_RETRIES) {
 				throw new Error(`WorkerAgent.sendInstruction: return was not called after ${MAX_RETURN_TOOL_REMINDER_RETRIES} reminder turn(s).`)
 			}
@@ -192,30 +210,39 @@ export class WorkerAgent extends AgentBase {
 		this.#rejectedReturnCount = 0
 	}
 
+	private shouldRequireReturnBeforeFinish(): boolean {
+		return this.#returnToolKind === 'custom' || this.isReturnOnlyBudgetMode()
+	}
+
 	onReturn<TSchema extends z.ZodTypeAny>(config: WorkerAgentReturnConfig<TSchema>): this {
 		this.registerReturnTool({
+			kind: 'custom',
 			description: config.description,
 			prompt: config.prompt,
 			parameters: config.parameters,
 			onReturn: config.callback as AgentReturnToolConfig['onReturn'],
 			maxRejectedReturns: config.maxRejectedReturns,
 		})
-		if (config.prompt || !this.llm.systemPrompt.includes(DEFAULT_RETURN_TOOL_PROMPT)) {
-			const nextPrompt = [
-				DEFAULT_RETURN_TOOL_PROMPT,
-				config.prompt,
-				this.llm.systemPrompt,
-			].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
-			this.llm.systemPrompt = nextPrompt
-		}
+		this.ensureReturnPrompt(config.prompt)
 		return this
 	}
 
-	protected registerReturnTool(config: AgentReturnToolConfig): void {
-		if (this.#returnToolRegistered) {
+	override addTool<TSchema extends z.ZodTypeAny>(tool: {
+		name: string
+		description: string
+		parameters: TSchema
+		callback: (args: z.infer<TSchema> & { call_id?: string }, context: WorkerAgentToolContext) => unknown
+	}): this {
+		return super.addTool(tool as unknown as Parameters<AgentBase['addTool']>[0])
+	}
+
+	protected registerReturnTool(config: AgentReturnToolConfig & { kind?: 'default' | 'custom' }): void {
+		const kind = config.kind ?? 'custom'
+		if (this.#returnToolRegistered && !(this.#returnToolKind === 'default' && kind === 'custom')) {
 			throw new Error(`${this.constructor.name}: return tool is already registered.`)
 		}
 		this.#returnToolRegistered = true
+		this.#returnToolKind = kind
 		const maxRejectedReturns = normalizeMaxRejectedReturns(config.maxRejectedReturns)
 		const parameters = z.object({
 			response: config.parameters,
@@ -266,6 +293,32 @@ export class WorkerAgent extends AgentBase {
 		})
 	}
 
+	private ensureReturnTool(options?: { updatePrompt?: boolean }): void {
+		if (this.hasRegisteredReturnTool(this.llm.tools)) return
+		this.registerReturnTool({
+			kind: 'default',
+			parameters: DEFAULT_RETURN_PARAMETERS,
+		})
+		if (options?.updatePrompt !== false) {
+			this.ensureReturnPrompt()
+		}
+	}
+
+	private hasRegisteredReturnTool(tools: typeof this.llm.tools): boolean {
+		return tools.some((tool) => tool.name === 'return')
+	}
+
+	private ensureReturnPrompt(prompt?: string): void {
+		if (prompt || !this.llm.systemPrompt.includes(DEFAULT_RETURN_TOOL_PROMPT)) {
+			const nextPrompt = [
+				DEFAULT_RETURN_TOOL_PROMPT,
+				prompt,
+				this.llm.systemPrompt,
+			].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
+			this.llm.systemPrompt = nextPrompt
+		}
+	}
+
 	protected buildMissingReturnReminder(retryCount: number): string {
 		return [
 			`Protocol reminder ${retryCount}/${MAX_RETURN_TOOL_REMINDER_RETRIES}: the run is still active because return was not called.`,
@@ -286,18 +339,27 @@ export class WorkerAgent extends AgentBase {
 		return typeof value === 'string' ? value.trim() || undefined : undefined
 	}
 
+	private hasSkillAgentRuntime(): boolean {
+		if (this.cog) return true
+		const transport = this.llm.transportConfig
+		return !!transport?.baseUrl || (Array.isArray(transport?.llms) && transport.llms.length > 0)
+	}
+
 	protected async persistSkillsFromSuccessfulReturn(instruction: string, response: unknown): Promise<void> {
 		const skillConfig = this.#skillConfig
 		if (!skillConfig) return
 		if (typeof skillConfig.isSuccess === 'function' && !skillConfig.isSuccess(response)) return
 		const normalizedInstruction = this.normalizeInstructionForSkills(instruction)
 		if (!normalizedInstruction) return
+		if (!this.hasSkillAgentRuntime()) return
 		try {
-			const distillAgent = new InternalDistillAgent({
+			const { SkillAgent } = await import('./skillAgent.js')
+			const skillAgent = new SkillAgent({
 				cog: this.cog,
 				session: this.session,
+				llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
 			})
-			const items = await distillAgent.distill({
+			const items = await skillAgent.distill({
 				agentType: skillConfig.agentType,
 				entryPoint: this.resolveSkillEntryPoint(),
 				mode: this.getSkillOperationMode(),
@@ -315,35 +377,5 @@ export class WorkerAgent extends AgentBase {
 				error,
 			})
 		}
-	}
-}
-
-class InternalDistillAgent extends WorkerAgent {
-	constructor(args: Pick<AgentConfig, 'cog' | 'session'> = {}) {
-		super({
-			llm: args.cog?.llm('text'),
-			cog: args.cog,
-			session: args.session,
-			systemPrompt: DISTILL_AGENT_SYSTEM_PROMPT,
-			persistence: false,
-			media: false,
-			debug: false,
-		})
-		this.onReturn({
-			parameters: distilledSkillSchema,
-			callback: (response) => ({
-				accepted: true,
-				forUser: 'Skills distilled.',
-				forAI: { ok: true, kind: 'return', response },
-			}),
-		})
-	}
-
-	async distill(args: AgentSkillDistillInput): Promise<AgentSkillDraft[]> {
-		this.clear()
-		await this.sendInstruction(buildSkillDistillPrompt(args))
-		const response = this.getReturnedValue<DistilledSkillResponse>()
-		const items = Array.isArray(response?.items) ? response.items : []
-		return items.map((item) => normalizeDistilledSkillItem(args, item))
 	}
 }

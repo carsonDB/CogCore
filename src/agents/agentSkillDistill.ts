@@ -27,7 +27,7 @@ export const distilledSkillSchema = z.object({
 export type DistilledSkillResponse = z.infer<typeof distilledSkillSchema>
 
 export const DISTILL_AGENT_SYSTEM_PROMPT = [
-	'You are DistillAgent, a strict extractor of reusable skills from successful agent runs.',
+	'You are SkillAgent, a strict extractor of reusable skills from successful agent runs.',
 	'Return only compact query/skill pairs. Return zero items when there is no reusable skill.',
 ].join('\n')
 

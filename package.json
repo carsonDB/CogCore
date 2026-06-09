@@ -137,6 +137,11 @@
       "types": "./dist/agents/distillAgent.d.ts",
       "import": "./dist/agents/distillAgent.js"
     },
+    "./skillAgent": {
+      "source": "./src/agents/skillAgent.ts",
+      "types": "./dist/agents/skillAgent.d.ts",
+      "import": "./dist/agents/skillAgent.js"
+    },
     "./llm": {
       "source": "./src/agents/llm.ts",
       "types": "./dist/agents/llm.d.ts",
