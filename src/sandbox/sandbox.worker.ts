@@ -45,6 +45,9 @@ export type SandboxAgentLoader = (entryPoint: string) => Promise<SandboxAgentMod
 
 type ConsoleLevel = SandboxWorkerConsoleLog['level']
 const SANDBOX_USER_CODE_FILE = 'sandbox-user-code.js'
+const MAX_LOG_RENDER_DEPTH = 4
+const MAX_LOG_RENDER_ITEMS = 24
+const MAX_LOG_RENDER_CHARS = 4000
 
 type SandboxConsole = Record<string, unknown> & {
 	log: (...args: any[]) => void
@@ -130,6 +133,63 @@ function sanitizeForTransport(value: unknown, seen = new WeakSet<object>()): unk
 	return plain
 }
 
+function clipRenderedLogText(text: string): string {
+	if (text.length <= MAX_LOG_RENDER_CHARS) return text
+	return `${text.slice(0, Math.max(0, MAX_LOG_RENDER_CHARS - 12))}... <truncated>`
+}
+
+function renderLogValue(value: unknown, depth = 0, seen = new WeakSet<object>()): string {
+	if (value === null) return 'null'
+	if (typeof value === 'undefined') return 'undefined'
+	const valueType = typeof value
+	if (valueType === 'string') return String(value)
+	if (valueType === 'number' || valueType === 'boolean' || valueType === 'bigint') return String(value)
+	if (valueType === 'symbol') return String(value)
+	if (valueType === 'function') {
+		const fn = value as Function
+		return `[Function${fn.name ? ` ${fn.name}` : ''}]`
+	}
+	if (value instanceof Date) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
+	if (value instanceof RegExp) return String(value)
+	if (value instanceof Error) return `${value.name || 'Error'}: ${value.message}`
+	if (depth >= MAX_LOG_RENDER_DEPTH) {
+		const constructorName = (value as { constructor?: { name?: string } })?.constructor?.name
+		return constructorName && constructorName !== 'Object' ? `[${constructorName}]` : '[Object]'
+	}
+	if (typeof value !== 'object') return String(value)
+
+	const objectValue = value as Record<string, unknown>
+	if (seen.has(objectValue)) return '[Circular]'
+	seen.add(objectValue)
+
+	if (Array.isArray(value)) {
+		const entries = value.slice(0, MAX_LOG_RENDER_ITEMS).map((entry) => renderLogValue(entry, depth + 1, seen))
+		if (value.length > MAX_LOG_RENDER_ITEMS) entries.push(`... ${value.length - MAX_LOG_RENDER_ITEMS} more`)
+		return `[${entries.join(', ')}]`
+	}
+
+	if (value instanceof ArrayBuffer) return `[ArrayBuffer ${value.byteLength}]`
+	if (isTypedArrayView(value)) {
+		const ctor = (value as { constructor?: { name?: string } }).constructor?.name ?? 'TypedArray'
+		return `[${ctor} ${(value as { byteLength?: number }).byteLength ?? 0}]`
+	}
+
+	const keys = Object.keys(objectValue)
+	const constructorName = (objectValue as { constructor?: { name?: string } }).constructor?.name
+	const prefix = constructorName && constructorName !== 'Object' ? `${constructorName} ` : ''
+	const entries = keys.slice(0, MAX_LOG_RENDER_ITEMS).map((key) => {
+		let rendered = ''
+		try {
+			rendered = renderLogValue(objectValue[key], depth + 1, seen)
+		} catch (error) {
+			rendered = `[Unreadable: ${String((error as Error)?.message ?? error)}]`
+		}
+		return `${key}: ${rendered}`
+	})
+	if (keys.length > MAX_LOG_RENDER_ITEMS) entries.push(`... ${keys.length - MAX_LOG_RENDER_ITEMS} more`)
+	return `${prefix}{ ${entries.join(', ')} }`
+}
+
 function installWorkerShims() {
 	// Keep these no-ops to avoid accidental `$RefreshSig$` crashes if any dependency
 	// includes the pattern but the runtime isn't present in the worker scope.
@@ -154,16 +214,17 @@ function installWorkerShims() {
 
 export function defaultNormalizeLogArgs(args: any[]): any {
 	if (args.length === 0) return ''
-	if (args.length === 1) return sanitizeForTransport(args[0])
-	return args
+	if (args.length === 1) return clipRenderedLogText(renderLogValue(args[0]))
+	const rendered = args
 		.map((a) => {
 			try {
-				return typeof a === 'string' ? a : JSON.stringify(sanitizeForTransport(a))
+				return renderLogValue(a)
 			} catch {
 				return String(a)
 			}
 		})
 		.join(' ')
+	return clipRenderedLogText(rendered)
 }
 
 function normalizeLogText(message: unknown): string {

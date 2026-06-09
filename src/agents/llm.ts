@@ -627,6 +627,33 @@ function createAbortError() {
     return error
 }
 
+function isAbortError(error: unknown): boolean {
+    return error instanceof Error && error.name === 'AbortError'
+}
+
+async function abortableToolCallback<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return await promise
+    if (signal.aborted) throw createAbortError()
+
+    return await new Promise<T>((resolve, reject) => {
+        const onAbort = () => {
+            signal.removeEventListener('abort', onAbort)
+            reject(createAbortError())
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        promise.then(
+            (value) => {
+                signal.removeEventListener('abort', onAbort)
+                resolve(value)
+            },
+            (error) => {
+                signal.removeEventListener('abort', onAbort)
+                reject(error)
+            },
+        )
+    })
+}
+
 export type OpenAIMessage =
     | { role: 'system', content: string }
     | { role: 'assistant', content: string, tool_calls?: OpenAIToolCall[] }
@@ -839,7 +866,7 @@ abstract class LLMBase<T> {
             ...(resolved.options.transport ?? {}),
             ...(isProvider(resolved.options.provider) ? { provider: resolved.options.provider } : {}),
         })
-        this.model = resolveActiveLlmConfig(this.transportConfig, resolved.model).model as MODEL_NAME
+        this.model = resolveActiveLlmConfig(this.transportConfig, resolved.model).model
         this.reasoning = normalizeReasoningOption(resolved.options.reasoning ?? true) ?? false
         this.#streamResponseEnabled = resolved.options.streamResponse === true
 
@@ -1131,7 +1158,6 @@ abstract class LLMBase<T> {
     }
 
     async #sendMessages() {
-        const toolsPayload = this.#buildToolsPayload()
         let lastUsage: OpenAIResponse['usage'] | undefined
         const stepBatch = Math.max(1, Math.floor(this.maxToolCalling))
         let step = 0
@@ -1148,6 +1174,7 @@ abstract class LLMBase<T> {
                 currentStepLimit = nextStepLimit
             }
 
+            const toolsPayload = this.#buildToolsPayload()
             const { textContent, toolCalls, usage, cost, info, requestMessages } = await this.#callModelOnce(toolsPayload)
             this.#throwIfStopRequested()
             const normalizedToolCalls = normalizeToolCalls(toolCalls)
@@ -1195,6 +1222,9 @@ abstract class LLMBase<T> {
     async nextMessageWithOptions(message: T, options?: { allowCacheMiss?: boolean }) {
         const previousAllowCacheMiss = this.#allowCacheMissForCurrentSend
         this.#allowCacheMissForCurrentSend = options?.allowCacheMiss === true
+        if (this.#stopController.signal.aborted) {
+            this.#stopController = new AbortController()
+        }
         this.#stopRequested = false
 
         for (const m of this.#toOpenAIMessages(message)) {
@@ -1454,10 +1484,11 @@ abstract class LLMBase<T> {
             }
 
             try {
-                const result: T | T[] = await Promise.resolve(tool.callback(
+                const stopSignal = this.stopController.signal
+                const result: T | T[] = await abortableToolCallback(Promise.resolve(tool.callback(
                     { ...parsed.data, call_id: call.id },
                     {
-                        stopSignal: this.stopController.signal,
+                        stopSignal,
                         setToolState: () => { },
                         setSubAgent: () => { },
                         subAgent: Object.assign(() => {
@@ -1468,7 +1499,7 @@ abstract class LLMBase<T> {
                             },
                         }),
                     }
-                ))
+                )), stopSignal)
                 const shouldSuppressToolMessage = tool.name === 'return' && this.#stopRequested
                 if (!shouldSuppressToolMessage) {
                     if (Array.isArray(result)) {
@@ -1482,6 +1513,11 @@ abstract class LLMBase<T> {
                     return true
                 }
             } catch (e: any) {
+                if (this.#stopRequested || isAbortError(e)) {
+                    this.#emitTool({ status: 'end', call, toolName: tool.name, error: String(e?.message ?? e ?? 'Aborted') })
+                    if (tool.name === 'return') return true
+                    throw e
+                }
                 const err = String(e?.message ?? e ?? 'Tool execution failed')
                 const toolMsg = this.fromOpenAIMessage({
                     role: 'tool',
@@ -1498,10 +1534,10 @@ abstract class LLMBase<T> {
 
     close() {
         // Used as a "Stop" signal by consumers (e.g. ChatAgent.stop()).
-        // Abort the current request, but reset the controller so future requests work.
+        // Keep the aborted controller visible until the next request so late tool
+        // callbacks and sub-agent bindings still observe the stop.
         this.#stopRequested = true
         this.#stopController.abort(createAbortError())
-        this.#stopController = new AbortController()
     }
 
     clear() {
@@ -1583,21 +1619,8 @@ export class LLM extends LLMBase<OpenAIMessage> {
     }
 }
 
-// Model identifiers are provider-local. Select the provider explicitly through LLMTransportConfig.
-export const ModelNames = [
-    'anthropic/claude-sonnet-4.6',
-    'deepseek/deepseek-v3.2',
-    'deepseek/deepseek-v4-flash',
-    'moonshotai/kimi-k2.6',
-    'minimax/minimax-m2.7',
-    `google/gemini-3.1-pro-preview`,
-    `google/gemini-3-flash-preview`,
-    'openai/gpt-5.4-mini',
-    `openai/gpt-5.4`,
-    `openai/gpt-5.3-codex`,
-] as const
-
-export type MODEL_NAME = typeof ModelNames[number] | (string & {})
+// Model identifiers are provider-local and intentionally open-ended.
+export type MODEL_NAME = string
 
 // Tooling support for LLM (non-generic for simpler variance)
 export type LLMTool = {

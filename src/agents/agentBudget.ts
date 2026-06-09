@@ -15,6 +15,7 @@ export type AgentBudgetConfig = {
 export type AgentBudgetDecision = {
     action: 'continue' | 'force-return' | 'stop'
     reason?: 'tool-calls' | 'tokens' | 'low-level-tool-limit'
+    limitReached?: boolean
     warning?: string
     metrics: {
         toolCallsUsed: number
@@ -126,18 +127,29 @@ export class AgentBudgetManager {
             tokensRemaining,
         }
 
-        if (source === 'low-level-tool-limit' || toolCallsRemaining <= 0) {
+        const limitReason: AgentBudgetDecision['reason'] | undefined = source === 'low-level-tool-limit'
+            ? 'low-level-tool-limit'
+            : toolCallsRemaining <= 0
+                ? 'tool-calls'
+                : tokensRemaining <= 0
+                    ? 'tokens'
+                    : undefined
+        const limitReached = Boolean(limitReason)
+
+        if (source === 'low-level-tool-limit' && this.#returnOnlyMode && options?.hasReturnTool) {
             return {
-                action: 'stop',
-                reason: source === 'low-level-tool-limit' ? 'low-level-tool-limit' : 'tool-calls',
+                action: 'continue',
+                reason: limitReason,
+                limitReached,
                 metrics,
             }
         }
 
-        if (tokensRemaining <= 0) {
+        if (limitReached && (!options?.hasReturnTool || this.#returnOnlyMode)) {
             return {
                 action: 'stop',
-                reason: 'tokens',
+                reason: limitReason,
+                limitReached: true,
                 metrics,
             }
         }
@@ -145,19 +157,27 @@ export class AgentBudgetManager {
         const shouldForceReturn = Boolean(options?.hasReturnTool)
             && !this.#returnOnlyMode
             && (
+                limitReached
+                ||
                 toolCallsRemaining <= this.config.forceReturnRemainingToolCalls
                 || tokensRemaining <= this.config.forceReturnRemainingTokens
             )
         if (shouldForceReturn) {
             this.#returnOnlyMode = true
+            const reason = limitReason ?? (toolCallsRemaining <= this.config.forceReturnRemainingToolCalls ? 'tool-calls' : 'tokens')
             return {
                 action: 'force-return',
-                reason: toolCallsRemaining <= this.config.forceReturnRemainingToolCalls ? 'tool-calls' : 'tokens',
+                reason,
+                limitReached,
                 warning: [
-                    'Budget warning: the agent is near its execution limit.',
+                    limitReached
+                        ? 'Budget limit reached: the agent must stop normal tool use now.'
+                        : 'Budget warning: the agent is near its execution limit.',
                     `Tool-call rounds used: ${toolCallsUsed}/${this.config.maxToolCalls}.`,
                     `Turn tokens used: ${tokensUsed}/${this.config.maxTurnTokens}.`,
-                    'Only the return tool remains available now. Return the best final or partial result immediately.',
+                    'Only the return tool remains available now.',
+                    'Call return with the best final or partial result immediately.',
+                    'If the task is incomplete, return a failed status with the useful information already discovered and the next 1-2 steps needed.',
                 ].join('\n'),
                 metrics,
             }

@@ -1513,6 +1513,7 @@ export class AgentBase {
 		): Promise<ToolMessage> => {
 			const { call_id, ...rest } = args ?? {}
 			const callId = String(call_id ?? '').trim()
+			context.stopSignal.throwIfAborted?.()
 			const payload = normalizeToolPayload(await Promise.resolve((tool.callback as any)(rest as z.infer<TSchema>, {
 				stopSignal: context.stopSignal,
 				setToolState: (state?: ToolState | null) => context.setToolState(state),
@@ -1522,6 +1523,9 @@ export class AgentBase {
 				},
 				subAgent: context.subAgent,
 			})))
+			if (tool.name !== 'return') {
+				context.stopSignal.throwIfAborted?.()
+			}
 			const childWritten = callId ? this.subAgents.getSubAgentWrittenItemsForToolCall(callId) : undefined
 			const childAssets = callId ? this.subAgents.getSubAgentAssetsForToolCall(callId) : undefined
 			const mergedWritten = mergeToolWrittenItems(payload.written, childWritten)
@@ -1718,6 +1722,9 @@ export class AgentBase {
 		const decision = this.#budget.evaluateLowLevelToolLimit(update, this.stats, {
 			hasReturnTool: this.hasReturnTool(),
 		})
+		if (decision.action === 'continue') {
+			return true
+		}
 		if (decision.action === 'force-return') {
 			this.#appendBudgetWarningMessage(decision.warning ?? '', decision)
 			this.restrictToolsToReturnOnly()
@@ -1823,6 +1830,10 @@ export class AgentBase {
 
 	protected buildBudgetStopPayload(decision: AgentBudgetDecision): Record<string, unknown> {
 		return this.#budget.buildStopPayload(decision)
+	}
+
+	protected isReturnOnlyBudgetMode(): boolean {
+		return this.#budget.isReturnOnlyMode
 	}
 
 	protected handleBudgetStop(decision: AgentBudgetDecision): void {

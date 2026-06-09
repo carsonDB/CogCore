@@ -263,11 +263,14 @@ describe('ChatAgent.addTool', () => {
 			cog: createTestCog(),
 			persistence: false,
 		})
-		const nextMessageSpy = vi.spyOn(agent, 'nextMessage').mockResolvedValue({
-			resultText: 'ok',
-			usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-			info: undefined,
-		} as any)
+		const nextMessageSpy = vi.spyOn(agent, 'nextMessage').mockImplementation(async () => {
+			agent.setReturnedValue({ ok: true })
+			return {
+				resultText: 'ok',
+				usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+				info: undefined,
+			} as any
+		})
 
 		await agent.sendInstruction('Do it', { context: 'Instruction-only context' })
 
@@ -302,6 +305,19 @@ describe('ChatAgent.addTool', () => {
 		expect(result.response).toEqual({ status: 'success', value: 42 })
 	})
 
+	it('uses the default WorkerAgent return tool when onReturn is not configured', async () => {
+		const cog = createTestCog(new ReturnToolProvider())
+		const worker = new WorkerAgent({
+			cog,
+			persistence: false,
+			systemPrompt: 'Return a structured result.',
+		})
+
+		const result = await worker.sendInstruction('Return the answer.')
+
+		expect(result.response).toEqual({ status: 'success', value: 42 })
+	})
+
 	it('routes chat completions through the configured Provider', async () => {
 		const provider = new TestProvider()
 		const llm = new LLM('openai/gpt-5.4-mini', 'system', {
@@ -325,6 +341,28 @@ describe('ChatAgent.addTool', () => {
 			},
 			maxTokens: expect.any(Number),
 		})
+	})
+
+	it('keeps stop signal aborted until the next LLM request starts', async () => {
+		const provider = new TestProvider()
+		const llm = new LLM('openai/gpt-5.4-mini', 'system', {
+			provider,
+			transport: {
+				llms: [{
+					provider: 'openrouter',
+					model: 'openai/gpt-5.4-mini',
+				}],
+			},
+		})
+
+		llm.close()
+
+		expect(llm.stopController.signal.aborted).toBe(true)
+
+		await llm.nextMessage({ role: 'user', content: 'hello after stop' })
+
+		expect(provider.requests[0]?.signal?.aborted).toBe(false)
+		expect(llm.stopController.signal.aborted).toBe(false)
 	})
 
 	it('overrides duplicate tool names and warns', async () => {

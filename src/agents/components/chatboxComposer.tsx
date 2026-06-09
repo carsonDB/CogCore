@@ -421,6 +421,7 @@ export function ChatComposer(props: {
         if (!text && images.length === 0) return
         if (!canSend()) return
 
+        usageRunRef.current = { started: true, messageCount: agent.messages?.length ?? 0 }
         onBeforeSend?.()
         onPendingUserMessageChange?.({
             instruction: text,
@@ -489,6 +490,7 @@ export function ChatComposer(props: {
     const doStop = useCallback(() => {
         setComposerError(null)
         onPendingUserMessageChange?.(null)
+        usageRunRef.current = { started: true, messageCount: agent.messages?.length ?? 0 }
         agent.stop()
     }, [agent, onPendingUserMessageChange, setComposerError])
 

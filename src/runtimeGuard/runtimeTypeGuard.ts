@@ -91,6 +91,12 @@ function formatIssues(issues: ValidationIssue[]): string {
 	return formatNumberedIssueList(issues.map((issue) => `${issue.path}: ${issue.message}`))
 }
 
+function typeText(node: ts.TypeNode | undefined, cacheEntry?: GuardCacheEntry): string | undefined {
+	if (!node) return undefined
+	const text = node.getText(cacheEntry?.sourceFile)
+	return text && text.length <= 240 ? text : text ? `${text.slice(0, 237)}...` : undefined
+}
+
 function validationError(path: string, issues: ValidationIssue[], input: unknown): Error {
 	return new Error(
 		`Runtime guard rejected call at ${path}.\n`
@@ -641,9 +647,51 @@ function validateTupleValue(value: unknown, node: ts.TupleTypeNode, path: string
 }
 
 function validateUnionValue(value: unknown, node: ts.UnionTypeNode, path: string, cacheEntry: GuardCacheEntry): ValidationIssue[] {
-	const failures = node.types.map((branch) => validateValue(value, branch, path, cacheEntry))
-	if (failures.some((issues) => issues.length === 0)) return []
-	return failures.sort((left, right) => left.length - right.length)[0] ?? []
+	const branches = node.types.map((branch) => ({
+		branch,
+		issues: validateValue(value, branch, path, cacheEntry),
+	}))
+	if (branches.some((entry) => entry.issues.length === 0)) return []
+	const best = branches.sort((left, right) => {
+		const leftCompatible = isBroadlyCompatibleWithType(value, left.branch, cacheEntry) ? 0 : 1
+		const rightCompatible = isBroadlyCompatibleWithType(value, right.branch, cacheEntry) ? 0 : 1
+		if (leftCompatible !== rightCompatible) return leftCompatible - rightCompatible
+		return left.issues.length - right.issues.length
+	})[0]
+	const expected = node.types.map((branch) => typeText(branch, cacheEntry)).filter(Boolean).join(' | ')
+	if (!best) return expected ? [{ path, message: `Expected one of: ${expected}.` }] : []
+	return best.issues.map((issue, index) => index === 0 && expected
+		? { ...issue, message: `${issue.message} Expected one of: ${expected}.` }
+		: issue)
+}
+
+function isBroadlyCompatibleWithType(value: unknown, node: ts.TypeNode, cacheEntry: GuardCacheEntry): boolean {
+	const current = unwrapTypeNode(node)
+	if (ts.isTypeReferenceNode(current)) {
+		const name = current.typeName.getText()
+		if (name === 'Array' || name === 'ReadonlyArray') return Array.isArray(value)
+		if (name === 'Record') return isRecord(value)
+		if (name === 'Partial' || name === 'Readonly' || name === 'Required' || name === 'NonNullable') {
+			const inner = current.typeArguments?.[0]
+			return inner ? isBroadlyCompatibleWithType(value, inner, cacheEntry) : true
+		}
+		const declaration = cacheEntry.typeDeclarations.get(name)
+		if (declaration && ts.isTypeAliasDeclaration(declaration)) {
+			return isBroadlyCompatibleWithType(value, declaration.type, cacheEntry)
+		}
+		if (declaration && (ts.isInterfaceDeclaration(declaration) || ts.isClassDeclaration(declaration))) {
+			return isRecord(value) || typeof value === 'function'
+		}
+	}
+	if (ts.isTypeLiteralNode(current) || ts.isIntersectionTypeNode(current)) return isRecord(value) || typeof value === 'function'
+	if (ts.isArrayTypeNode(current) || ts.isTupleTypeNode(current)) return Array.isArray(value)
+	if (ts.isUnionTypeNode(current)) return current.types.some((branch) => isBroadlyCompatibleWithType(value, branch, cacheEntry))
+	if (current.kind === ts.SyntaxKind.StringKeyword) return typeof value === 'string'
+	if (current.kind === ts.SyntaxKind.NumberKeyword) return typeof value === 'number'
+	if (current.kind === ts.SyntaxKind.BooleanKeyword) return typeof value === 'boolean'
+	if (current.kind === ts.SyntaxKind.NullKeyword) return value === null
+	if (current.kind === ts.SyntaxKind.UndefinedKeyword || current.kind === ts.SyntaxKind.VoidKeyword) return typeof value === 'undefined'
+	return true
 }
 
 function validateObjectValue(value: unknown, node: ts.TypeLiteralNode, path: string, cacheEntry: GuardCacheEntry): ValidationIssue[] {

@@ -148,8 +148,7 @@ function buildApiAgentSystemPrompt(args: { globals?: ApiGraphGlobal[] }): string
 		'When several symbols share the same root, prefer one search and then reuse the exact item paths returned by that search instead of launching sibling searches in parallel.',
 		'Keep exploration tight. Avoid repeated broad searches when one exact node lookup can answer the question.',
 		'Answer from public API only. Do not infer hidden setters or internal implementation details.',
-		'Answer in an operational shape: prefer exact paths, exact writable fields, one minimal usage pattern, and short runtime caveats only when verified and relevant.',
-		'Omit empty sections and keep the answer concise.',
+		'Return response should include exact API paths and minimal usage pattern only when they directly answer the question.',
 		'If not exists, state that the API item does not exist instead of making up an answer. If unsure, say you are unsure.',
 	].filter(Boolean).join('\n')
 
@@ -443,6 +442,52 @@ function collectReferencedTypes(args: {
 	return refs
 }
 
+function collectReferencedTypeDetails(args: {
+	graph: APIGraph
+	node: Readonly<APIGraphNode>
+	memo: Map<string, NamePath>
+	maxItems?: number
+}): Record<string, unknown>[] {
+	const limit = typeof args.maxItems === 'number' ? Math.max(1, args.maxItems) : 8
+	const details: Record<string, unknown>[] = []
+	const seen = new Set<string>()
+	const candidateEdges = args.graph.childEdgesOf(args.node.id)
+		.filter((edge) => edge.relationship === 'type' || edge.relationship === 'param' || edge.relationship === 'value')
+
+	for (const edge of candidateEdges) {
+		const target = args.graph.get(edge.id)
+		if (!target || seen.has(target.id)) continue
+		if (!(target.kind === 'typeAlias' || target.kind === 'interface' || target.kind === 'enum')) continue
+		seen.add(target.id)
+		const ref = toNodeRef(args.graph, target, args.memo)
+		const canonicalPath = canonicalizeNamePath(ref.namePath)
+		const entry: Record<string, unknown> = {
+			path: canonicalPath,
+			canonicalPath,
+			kind: ref.kind,
+			signature: ref.signature,
+			relationship: edge.relationship,
+		}
+		const trimmed = trimDoc(target.doc, 80)
+		if (trimmed.doc) entry.doc = trimmed.doc
+		const children = args.graph.childrenOf(target.id)
+			.slice(0, 12)
+			.map((child) => {
+				const childRef = toNodeRef(args.graph, child, args.memo)
+				const childPayload: Record<string, unknown> = {
+					path: canonicalizeNamePath(childRef.namePath),
+					kind: childRef.kind,
+				}
+				if (childRef.signature) childPayload.signature = childRef.signature
+				return childPayload
+			})
+		if (children.length > 0) entry.children = children
+		details.push(entry)
+		if (details.length >= limit) break
+	}
+	return details
+}
+
 function buildPublicPathFallbacks(args: {
 	graph: APIGraph
 	requested: string | NamePath
@@ -528,6 +573,12 @@ function buildNodeDetailPayload(args: {
 		memo: args.memo,
 	})
 	if (referencedTypes.length > 0) payload.referencedTypes = referencedTypes
+	const referencedTypeDetails = collectReferencedTypeDetails({
+		graph: args.graph,
+		node: args.node,
+		memo: args.memo,
+	})
+	if (referencedTypeDetails.length > 0) payload.referencedTypeDetails = referencedTypeDetails
 	return payload
 }
 
@@ -721,20 +772,7 @@ function stringifyApiResponse(response: Record<string, unknown>): string {
 	return JSON.stringify(response, null, 2)
 }
 
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
-const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([
-	z.string(),
-	z.number(),
-	z.boolean(),
-	z.null(),
-	z.array(jsonValueSchema),
-	z.record(z.string(), jsonValueSchema),
-]))
-
-const apiAgentReturnSchema = z.strictObject({
-	resultText: z.string().trim().min(1, 'resultText is required'),
-	response: z.record(z.string(), jsonValueSchema).optional(),
-})
+const apiAgentReturnSchema = z.string().trim().min(1, 'API response string is required')
 
 type ApiAgentReturnValue = z.infer<typeof apiAgentReturnSchema>
 
@@ -776,9 +814,7 @@ export class ApiAgent extends WorkerAgent {
 				entryPoint,
 				evidenceKind: 'successful-api-answer',
 				preloadInitialContext: true,
-				isSuccess: (response) => isRecord(response)
-					&& typeof response.resultText === 'string'
-					&& response.resultText.trim().length > 0,
+				isSuccess: (response) => typeof response === 'string' && response.trim().length > 0,
 			},
 		})
 		this.onReturn({
@@ -871,7 +907,9 @@ export class ApiAgent extends WorkerAgent {
 		}
 
 	#getReturnedResponse(): ApiAgentReturnValue | undefined {
-		return this.getReturnedValue<ApiAgentReturnValue>()
+		const returned = this.getReturnedValue<unknown>()
+		const parsed = apiAgentReturnSchema.safeParse(returned)
+		return parsed.success ? parsed.data : undefined
 	}
 
 	async #getInitialContextBrief(): Promise<string | undefined> {
@@ -915,23 +953,17 @@ export class ApiAgent extends WorkerAgent {
 				}
 			const returnedResponse = this.#getReturnedResponse()
 			if (returnedResponse !== undefined) {
-				const resultText = typeof returnedResponse === 'string'
-					? returnedResponse
-					: returnedResponse.resultText
 				return {
 					...result,
-					resultText,
+					resultText: returnedResponse,
 				}
 			}
 			throw new Error(`ApiAgent.sendInstruction: return was not called before the run stopped for ${this.entryPoint}.`)
 		} catch (error) {
 			const returnedResponse = this.#getReturnedResponse()
 			if (returnedResponse !== undefined && this.isAbortError(error)) {
-				const resultText = typeof returnedResponse === 'string'
-					? returnedResponse
-					: returnedResponse.resultText
 				return {
-					resultText,
+					resultText: returnedResponse,
 					usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
 					info: undefined,
 				}
