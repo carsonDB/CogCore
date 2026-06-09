@@ -196,6 +196,7 @@ export async function searchAgentSkills(args: {
 	includeAgentTypes?: string[]
 	limit?: number
 	cog?: CogCore
+	preferFuzzySemantic?: boolean
 }): Promise<AgentSkillItem[]> {
 	const query = normalizeText(args.query)
 	if (!query) return []
@@ -222,9 +223,18 @@ export async function searchAgentSkills(args: {
 		})),
 		limit: Math.max(limit * 3, limit),
 		cog: args.cog,
+		includeSemanticWithFuzzy: args.preferFuzzySemantic === true,
 	})
 	if (result.matches.length === 0) return []
-	const strategyBoost = result.strategy === 'exact' ? 3 : result.strategy === 'fuzzy' ? 2 : result.strategy === 'semantic' ? 1 : 0
+	const strategyBoost = result.strategy === 'exact'
+		? 3
+		: result.strategy === 'fuzzy-semantic'
+			? 2.5
+			: result.strategy === 'fuzzy'
+				? 2
+				: result.strategy === 'semantic'
+					? 1
+					: 0
 	return result.matches
 		.map((item, index) => {
 			const retrievalScore = typeof result.scores?.[index] === 'number'

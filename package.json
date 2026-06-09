@@ -1,6 +1,6 @@
 {
   "name": "cog-core",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "API-native TypeScript runtime for building agent workflows around host application APIs.",
   "license": "MIT",
   "author": {
@@ -131,11 +131,6 @@
       "source": "./src/agents/defaultTools.ts",
       "types": "./dist/agents/defaultTools.d.ts",
       "import": "./dist/agents/defaultTools.js"
-    },
-    "./distillAgent": {
-      "source": "./src/agents/distillAgent.ts",
-      "types": "./dist/agents/distillAgent.d.ts",
-      "import": "./dist/agents/distillAgent.js"
     },
     "./skillAgent": {
       "source": "./src/agents/skillAgent.ts",

@@ -12,7 +12,7 @@ export type RelatedSearchCandidate<T> = {
 	key?: string
 }
 
-export type RelatedSearchMatchStrategy = 'exact' | 'fuzzy' | 'semantic' | 'none'
+export type RelatedSearchMatchStrategy = 'exact' | 'fuzzy' | 'semantic' | 'fuzzy-semantic' | 'none'
 
 export type RelatedSearchResult<T> = {
 	strategy: RelatedSearchMatchStrategy
@@ -56,6 +56,7 @@ export async function findRelatedItems<T>(args: {
 	fuzzyThreshold?: number
 	minFuzzyMatchChars?: number
 	allowSemantic?: boolean
+	includeSemanticWithFuzzy?: boolean
 	retrieval?: Retrieval
 	cog?: CogCore
 	semanticModel?: 'voyage-3.5'
@@ -76,6 +77,7 @@ export async function findRelatedItems<T>(args: {
 	}
 
 	const normalizedFuzzyQuery = tokenizeSearchText(query).join(' ')
+	let fuzzyMatches: { matches: T[]; scores?: number[] } | undefined
 	if (normalizedFuzzyQuery) {
 		const fuzzyCandidates = args.candidates
 			.map((candidate) => ({
@@ -95,13 +97,15 @@ export async function findRelatedItems<T>(args: {
 					{ name: 'searchText', weight: 1 },
 				],
 			})
-			const fuzzyMatches = uniqueMatches(
+			fuzzyMatches = uniqueMatches(
 				fuse.search(normalizedFuzzyQuery, { limit: Math.max(limit * 4, limit) })
 					.slice(0, limit)
 					.map((result) => ({ candidate: result.item.candidate, score: result.score })),
 			)
 			if (fuzzyMatches.matches.length > 0) {
-				return { strategy: 'fuzzy', matches: fuzzyMatches.matches, scores: fuzzyMatches.scores }
+				if (!args.includeSemanticWithFuzzy) {
+					return { strategy: 'fuzzy', matches: fuzzyMatches.matches, scores: fuzzyMatches.scores }
+				}
 			}
 		}
 	}
@@ -123,7 +127,15 @@ export async function findRelatedItems<T>(args: {
 		type: 'text' as const,
 		text: String(candidate.semanticText ?? candidate.fuzzyText ?? candidate.exactTerms.join('\n')).trim(),
 	})
-	const { scores } = await retrieval.retrieve(query, semanticOptions)
+	let scores: number[]
+	try {
+		;({ scores } = await retrieval.retrieve(query, semanticOptions))
+	} catch (error) {
+		if (fuzzyMatches?.matches.length && args.includeSemanticWithFuzzy) {
+			return { strategy: 'fuzzy', matches: fuzzyMatches.matches, scores: fuzzyMatches.scores }
+		}
+		throw error
+	}
 	const ranked = semanticCandidates
 		.map((candidate, index) => ({ candidate, score: scores[index] ?? Number.NEGATIVE_INFINITY }))
 		.filter((entry) => Number.isFinite(entry.score))
@@ -131,7 +143,20 @@ export async function findRelatedItems<T>(args: {
 		.slice(0, limit)
 	const semanticMatches = uniqueMatches(ranked)
 	if (semanticMatches.matches.length === 0) {
+		if (fuzzyMatches?.matches.length) {
+			return { strategy: 'fuzzy', matches: fuzzyMatches.matches, scores: fuzzyMatches.scores }
+		}
 		return { strategy: 'none', matches: [] }
+	}
+	if (fuzzyMatches?.matches.length) {
+		const fuzzyEntries = fuzzyMatches.matches.map((item) => ({
+			candidate: args.candidates.find((candidate) => candidate.item === item) ?? { item, exactTerms: [] },
+		}))
+		const semanticEntries = semanticMatches.matches.map((item) => ({
+			candidate: args.candidates.find((candidate) => candidate.item === item) ?? { item, exactTerms: [] },
+		}))
+		const combined = uniqueMatches([...fuzzyEntries, ...semanticEntries])
+		return { strategy: 'fuzzy-semantic', matches: combined.matches.slice(0, limit) }
 	}
 	return { strategy: 'semantic', matches: semanticMatches.matches, scores: semanticMatches.scores }
 }

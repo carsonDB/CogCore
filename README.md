@@ -103,7 +103,7 @@ Common built-in worker roles include:
 - `ResearchAgent` for web-backed research.
 - `MediaAgent` for host-backed asset generation and retrieval.
 - `RecallAgent` for finding relevant prior chat context.
-- `DistillAgent` for turning successful runs into reusable skill tips.
+- `SkillAgent` for loading and distilling reusable skill tips from successful runs.
 
 You can also create your own worker agents for product-specific jobs, such as a `SlideAgent`, `ReportAgent`, `DataCleanupAgent`, or any other focused role that makes sense for your application.
 

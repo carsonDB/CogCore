@@ -154,6 +154,7 @@ export class SkillAgent extends WorkerAgent {
 				includeAgentTypes: args.includeAgentTypes,
 				limit,
 				cog: this.cog,
+				preferFuzzySemantic: true,
 			})
 			for (const item of matches) {
 				if (!byId.has(item.id)) byId.set(item.id, item)
@@ -187,5 +188,3 @@ export class SkillAgent extends WorkerAgent {
 			: undefined
 	}
 }
-
-export class DistillAgent extends SkillAgent {}
