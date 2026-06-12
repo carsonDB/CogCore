@@ -15,7 +15,6 @@ import type {
 import { LLM } from './llm.js'
 import { AgentBudgetManager, DEFAULT_AGENT_REQUEST_MAX_TOKENS, resolveAgentBudgetConfig } from './agentBudget.js'
 import type { AgentBudgetDecision } from './agentBudget.js'
-import { formatAgentSkillsForPrompt, searchAgentSkills, type AgentSkillEvidenceKind, type AgentSkillMode } from './agentSkillStore.js'
 import { parseJsonWithRepair } from './jsonUtils.js'
 import { isToolAIErrorResult } from './chatTypes.js'
 import type {
@@ -79,13 +78,6 @@ export type AgentConfig = {
 	debug?: boolean
 	maxTurnTokens?: number
 	maxToolCalling?: number
-	skills?: {
-		agentType: string
-		entryPoint?: string | (() => string | undefined)
-		evidenceKind: AgentSkillEvidenceKind
-		isSuccess?: (response: unknown) => boolean
-		preloadInitialContext?: boolean
-	}
 }
 
 export type AgentInstructionContext = {
@@ -136,6 +128,23 @@ export type SubAgentHelper = {
 		agent: (context: SubAgentContext) => TAgent
 	}): TAgent
 }
+
+export type AgentInitialContextResult = AgentInstructionContext & {
+	instruction?: string
+}
+
+export type AgentInitialContextHookContext = {
+	instruction: string
+	context?: AgentInstructionInput
+	stopSignal: AbortSignal
+	setToolState: (state?: ToolState | null) => void
+	setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
+	subAgent: SubAgentHelper
+}
+
+export type AgentInitialContextHook = (
+	context: AgentInitialContextHookContext
+) => AgentInitialContextResult | string | void | Promise<AgentInitialContextResult | string | void>
 
 const MAX_SAVED_CHAT_MESSAGES = 100
 const DEFAULT_AGENT_MAX_TOOL_CALLING = 20
@@ -1303,7 +1312,9 @@ export class AgentBase {
 	#lastHighFaultResultCount = 0
 	readonly #budget: AgentBudgetManager
 	protected turnToolRegistry?: typeof this.llm.tools
-	#initialInstructionContextPromise?: Promise<string | undefined>
+	#initialContextHooks: AgentInitialContextHook[] = []
+	#initialContextPromise?: Promise<AgentInitialContextResult | undefined>
+	#initialContextConsumed = false
 
 	constructor(args: AgentConfig) {
 		const debugLabel = String(this.constructor?.name ?? '').trim()
@@ -1491,6 +1502,65 @@ export class AgentBase {
 		return this.llm.stopController
 	}
 
+	onInitialContext(callback: AgentInitialContextHook): this {
+		if (typeof callback !== 'function') {
+			throw new Error(`${this.constructor.name}.onInitialContext requires a callback function.`)
+		}
+		this.#initialContextHooks.push(callback)
+		return this
+	}
+
+	private bindSubAgentToCall(args: {
+		callId?: string
+		agent: AgentBase
+		label?: string
+		stopSignal: AbortSignal
+	}): void {
+		const callId = String(args.callId ?? '').trim()
+		if (!callId) return
+		this.subAgents.setSubAgent({
+			callId,
+			label: String(args.label ?? args.agent.constructor?.name ?? '').trim() || 'SubAgent',
+			agent: args.agent,
+			stopSignal: args.stopSignal,
+		})
+	}
+
+	private createSubAgentHelper(args: {
+		callId?: string
+		stopSignal: AbortSignal
+	}): SubAgentHelper {
+		const callId = String(args.callId ?? '').trim()
+		const stopSignal = args.stopSignal
+		const bindSubAgent = (agent: AgentBase, label = agent.constructor?.name ?? 'SubAgent') => {
+			this.bindSubAgentToCall({ callId, agent, label, stopSignal })
+		}
+		return Object.assign(
+			<TAgent extends AgentBase, TArgs extends object>(AgentClass: new (agentArgs: TArgs) => TAgent, subAgentArgs: TArgs): TAgent => {
+				const input = (subAgentArgs ?? {}) as TArgs & AgentConfig
+				const agent = new AgentClass({
+					...input,
+					cog: input.cog ?? this.cog,
+					session: input.session ?? this.session,
+				} as TArgs)
+				bindSubAgent(agent)
+				return agent
+			},
+			{
+				create: <TAgent extends AgentBase>(options: { agent: (context: SubAgentContext) => TAgent }): TAgent => {
+					const agent = options.agent({
+						cog: this.cog,
+						session: this.session,
+						parent: this,
+						stopSignal,
+					})
+					bindSubAgent(agent)
+					return agent
+				},
+			},
+		) as SubAgentHelper
+	}
+
 	addTool<TSchema extends z.ZodTypeAny>(tool: {
 		name: string
 		description: string
@@ -1557,50 +1627,13 @@ export class AgentBase {
 			): Promise<OpenAIMessage> => {
 				const callId = String(args?.call_id ?? '').trim()
 				const stopSignal = this.stopController.signal
-				const bindSubAgent = (agent: AgentBase, label = agent.constructor?.name ?? 'SubAgent') => {
-					if (!callId) return
-					this.subAgents.setSubAgent({
-						callId,
-						label: String(label ?? '').trim() || 'SubAgent',
-						agent,
-						stopSignal,
-					})
-				}
-				const subAgent = Object.assign(
-					<TAgent extends AgentBase, TArgs extends object>(AgentClass: new (args: TArgs) => TAgent, subAgentArgs: TArgs): TAgent => {
-						const input = (subAgentArgs ?? {}) as TArgs & AgentConfig
-						const agent = new AgentClass({
-							...input,
-							cog: input.cog ?? this.cog,
-							session: input.session ?? this.session,
-						} as TArgs)
-						bindSubAgent(agent)
-						return agent
-					},
-					{
-						create: <TAgent extends AgentBase>(options: { agent: (context: SubAgentContext) => TAgent }): TAgent => {
-							const agent = options.agent({
-								cog: this.cog,
-								session: this.session,
-								parent: this,
-								stopSignal,
-							})
-							bindSubAgent(agent)
-							return agent
-						},
-					},
-				) as SubAgentHelper
+				const subAgent = this.createSubAgentHelper({ callId, stopSignal })
 				const rawToolMsg = await runToolCallback(args, {
 					stopSignal,
 					setToolState: (state?: ToolState | null) => this.setToolState(state),
 					setSubAgent: (subAgentArgs?: { agent: AgentBase; label: string } | null) => {
 						if (!callId || !subAgentArgs) return
-						this.subAgents.setSubAgent({
-							callId,
-							label: subAgentArgs.label,
-							agent: subAgentArgs.agent,
-							stopSignal,
-						})
+						this.bindSubAgentToCall({ callId, label: subAgentArgs.label, agent: subAgentArgs.agent, stopSignal })
 					},
 					subAgent,
 				})
@@ -2173,49 +2206,167 @@ export class AgentBase {
 		})
 	}
 
-	protected normalizeInstructionForSkills(instruction: string): string {
-		return String(instruction ?? '').trim()
-	}
-
-	protected getSkillOperationMode(): AgentSkillMode | undefined {
-		return undefined
-	}
-
-	protected async buildSkillContext(args: {
-		instruction: string
-		entryPoint?: string
-		preferredAgentType?: string
-		includeAgentTypes?: string[]
-		limit?: number
-		mode?: AgentSkillMode
-	}): Promise<string | undefined> {
-		const instruction = this.normalizeInstructionForSkills(args.instruction)
-		if (!instruction) return undefined
-		const items = await searchAgentSkills({
-			query: instruction,
-			entryPoint: typeof args.entryPoint === 'string' ? args.entryPoint : undefined,
-			mode: args.mode ?? this.getSkillOperationMode(),
-			preferredAgentType: args.preferredAgentType,
-			includeAgentTypes: args.includeAgentTypes,
-			limit: args.limit,
-			cog: this.cog,
+	protected mergeInstructionContextPatch(
+		instruction: string,
+		input?: AgentInstructionInput,
+		patch?: AgentInitialContextResult,
+		options?: { patchFirst?: boolean },
+	): AgentInstructionContext | undefined {
+		const raw = typeof input === 'string'
+			? { context: input }
+			: input
+		const patchContext = typeof patch?.context === 'string' ? patch.context.trim() : ''
+		const contextParts = options?.patchFirst === false
+			? [raw?.context, patchContext]
+			: [patchContext, raw?.context]
+		const imageParts = options?.patchFirst === false
+			? [
+				...(Array.isArray(raw?.images) ? raw.images : []),
+				...(Array.isArray(patch?.images) ? patch.images : []),
+			]
+			: [
+				...(Array.isArray(patch?.images) ? patch.images : []),
+				...(Array.isArray(raw?.images) ? raw.images : []),
+			]
+		const mergedContext = contextParts
+			.map((text) => typeof text === 'string' ? text.trim() : '')
+			.filter(Boolean)
+			.join('\n\n')
+		return this.normalizeInstructionContext(instruction, {
+			...raw,
+			context: mergedContext || undefined,
+			images: imageParts.length > 0 ? imageParts : undefined,
+			imageDetail: raw?.imageDetail ?? patch?.imageDetail,
 		})
-		return formatAgentSkillsForPrompt(items)
 	}
 
 	protected async buildInitialInstructionContext(_instruction: string): Promise<string | undefined> {
 		return undefined
 	}
 
-	protected async getInitialInstructionContext(instruction: string): Promise<string | undefined> {
+	private normalizeInitialContextResult(value: AgentInitialContextResult | string | void): AgentInitialContextResult | undefined {
+		if (typeof value === 'string') {
+			const context = value.trim()
+			return context ? { context } : undefined
+		}
+		if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+		const instruction = typeof value.instruction === 'string' && value.instruction.trim()
+			? value.instruction
+			: undefined
+		const context = typeof value.context === 'string' && value.context.trim()
+			? value.context
+			: undefined
+		const images = Array.isArray(value.images)
+			? value.images.filter((image): image is string => typeof image === 'string' && image.trim().length > 0)
+			: undefined
+		const imageDetail = value.imageDetail === 'high' || value.imageDetail === 'low'
+			? value.imageDetail
+			: undefined
+		if (!instruction && !context && (!images || images.length === 0) && !imageDetail) return undefined
+		return {
+			instruction,
+			context,
+			images: images && images.length > 0 ? images : undefined,
+			imageDetail,
+		}
+	}
+
+	protected async buildInitialContext(input: {
+		instruction: string
+		context?: AgentInstructionInput
+		stopSignal: AbortSignal
+		setToolState: (state?: ToolState | null) => void
+		setSubAgent: (args?: { agent: AgentBase; label: string } | null) => void
+		subAgent: SubAgentHelper
+	}): Promise<AgentInitialContextResult | undefined> {
+		let currentInstruction = String(input.instruction ?? '')
+		let initialContext: AgentInstructionContext | undefined
+		let changed = false
+		const appendInitialPatch = (patch: AgentInitialContextResult) => {
+			const nextInstruction = typeof patch.instruction === 'string' && patch.instruction.trim()
+				? patch.instruction
+				: currentInstruction
+			initialContext = this.mergeInstructionContextPatch(nextInstruction, initialContext, patch, { patchFirst: false })
+			currentInstruction = nextInstruction
+			changed = true
+		}
+		const getHookContext = () => this.mergeInstructionContextPatch(currentInstruction, input.context, initialContext)
+
+		const legacyContext = await this.buildInitialInstructionContext(currentInstruction)
+		const legacyPatch = this.normalizeInitialContextResult(legacyContext)
+		if (legacyPatch) {
+			appendInitialPatch(legacyPatch)
+		}
+
+		for (const hook of this.#initialContextHooks) {
+			input.stopSignal.throwIfAborted?.()
+			const hookPatch = this.normalizeInitialContextResult(await Promise.resolve(hook({
+				instruction: currentInstruction,
+				context: getHookContext(),
+				stopSignal: input.stopSignal,
+				setToolState: input.setToolState,
+				setSubAgent: input.setSubAgent,
+				subAgent: input.subAgent,
+			})))
+			if (!hookPatch) continue
+			appendInitialPatch(hookPatch)
+		}
+
+		if (!changed) return undefined
+		const normalized = this.mergeInstructionContextPatch(currentInstruction, input.context, initialContext)
+		return {
+			instruction: currentInstruction !== input.instruction ? currentInstruction : undefined,
+			context: normalized?.context,
+			images: normalized?.images,
+			imageDetail: normalized?.imageDetail,
+		}
+	}
+
+	protected async getInitialContext(instruction: string, context?: AgentInstructionInput): Promise<AgentInitialContextResult | undefined> {
+		if (this.#initialContextConsumed) return undefined
+		this.#initialContextConsumed = true
 		const seed = String(instruction ?? '').trim()
-		if (!this.#initialInstructionContextPromise) {
-			this.#initialInstructionContextPromise = this.buildInitialInstructionContext(seed).catch((error) => {
-				if (this.#debugEnabled) console.warn(`[${this.constructor.name}] Failed to build initial instruction context.`, { error })
+		if (!this.#initialContextPromise) {
+			const callId = 'initial-context'
+			const stopSignal = this.stopController.signal
+			this.subAgents.startToolCall(callId)
+			const subAgent = this.createSubAgentHelper({ callId, stopSignal })
+			this.#initialContextPromise = this.buildInitialContext({
+				instruction: seed,
+				context,
+				stopSignal,
+				setToolState: (state?: ToolState | null) => this.setToolState(state),
+				setSubAgent: (subAgentArgs?: { agent: AgentBase; label: string } | null) => {
+					if (!subAgentArgs) return
+					this.bindSubAgentToCall({ callId, label: subAgentArgs.label, agent: subAgentArgs.agent, stopSignal })
+				},
+				subAgent,
+			}).catch((error) => {
+				if (this.#debugEnabled) console.warn(`[${this.constructor.name}] Failed to build initial context.`, { error })
 				return undefined
+			}).finally(() => {
+				this.subAgents.completeToolCall(callId)
+				this.setToolState(undefined)
 			})
 		}
-		return await this.#initialInstructionContextPromise
+		return await this.#initialContextPromise
+	}
+
+	protected async prepareInitialInstruction(instruction: string, context?: AgentInstructionInput): Promise<{ instruction: string; context?: AgentInstructionContext }> {
+		const initialPatch = await this.getInitialContext(instruction, context)
+		const nextInstruction = typeof initialPatch?.instruction === 'string' && initialPatch.instruction.trim()
+			? initialPatch.instruction
+			: instruction
+		if (initialPatch) {
+			return {
+				instruction: nextInstruction,
+				context: this.normalizeInstructionContext(nextInstruction, initialPatch),
+			}
+		}
+		return {
+			instruction: nextInstruction,
+			context: this.mergeInstructionContextPatch(nextInstruction, context, initialPatch),
+		}
 	}
 
 	protected startInstructionRun(): void {
@@ -2226,14 +2377,11 @@ export class AgentBase {
 	}
 
 	protected async buildUserInstructionMessage(instruction: string, context?: AgentInstructionInput): Promise<UserMessage> {
-		const hasUserMessage = this.messages.some(message => message.role === 'user')
-		const initialContext = hasUserMessage
-			? undefined
-			: await this.getInitialInstructionContext(instruction)
-		const normalizedContext = this.mergeInstructionContext(instruction, context, initialContext)
+		const prepared = await this.prepareInitialInstruction(instruction, context)
+		const normalizedContext = prepared.context
 		return {
 			role: 'user',
-			instruction,
+			instruction: prepared.instruction,
 			context: normalizedContext?.context,
 			images: await this.prepareImagesForModel(normalizedContext?.images),
 			imageDetail: normalizedContext?.imageDetail,
@@ -2262,7 +2410,8 @@ export class AgentBase {
 
 	clear() {
 		this.#manualStopInEffect = false
-		this.#initialInstructionContextPromise = undefined
+		this.#initialContextPromise = undefined
+		this.#initialContextConsumed = false
 		this.endTurnBudget()
 		this.declineMoreToolCalling()
 		this.subAgents.clearAllTrackedAndCompleted()

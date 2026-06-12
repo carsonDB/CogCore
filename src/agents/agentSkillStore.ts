@@ -2,7 +2,7 @@ import { parseJsonWithRepair } from './jsonUtils.js'
 import { findRelatedItems } from './relatedSearch.js'
 import type { CogCore } from '../setup.js'
 
-export type AgentSkillEvidenceKind = 'successful-run' | 'successful-api-answer'
+export type AgentSkillEvidenceKind = 'successful-run' | 'failed-run' | 'successful-api-answer'
 
 export type AgentSkillMode = string
 
@@ -18,6 +18,18 @@ export type AgentSkillItem = {
 }
 
 export type AgentSkillDraft = Omit<AgentSkillItem, 'id' | 'createdAt' | 'updatedAt'>
+
+export type AgentSkillMutation =
+	| { action: 'upsert'; item: AgentSkillDraft }
+	| {
+		action: 'delete'
+		id?: string
+		agentType?: string
+		entryPoint?: string
+		mode?: AgentSkillMode
+		query?: string
+		reason?: string
+	}
 
 type NormalizedAgentSkillDraft = AgentSkillDraft
 
@@ -156,6 +168,15 @@ export function listAgentSkillItems(): AgentSkillItem[] {
 		.map((item) => ({ ...item }))
 }
 
+export function getAgentSkillStoreSnapshot(): { items: AgentSkillItem[]; count: number; maxItems: number } {
+	const items = listAgentSkillItems()
+	return {
+		items,
+		count: items.length,
+		maxItems: MAX_SKILL_ITEMS,
+	}
+}
+
 export async function addAgentSkillItems(args: { items: AgentSkillDraft[] }): Promise<AgentSkillItem[]> {
 	const currentByTrigger = new Map(loadItems().map((item) => [buildTriggerKey(item), item]))
 	const now = Date.now()
@@ -186,6 +207,70 @@ export async function addAgentSkillItems(args: { items: AgentSkillDraft[] }): Pr
 		.slice(0, MAX_SKILL_ITEMS)
 	saveItems(nextItems)
 	return saved
+}
+
+function deleteAgentSkillMutation(
+	currentByTrigger: Map<string, AgentSkillItem>,
+	mutation: Extract<AgentSkillMutation, { action: 'delete' }>,
+): AgentSkillItem[] {
+	const removed: AgentSkillItem[] = []
+	const normalized = normalizeDraft({
+		agentType: mutation.agentType ?? '',
+		entryPoint: mutation.entryPoint,
+		mode: mutation.mode,
+		query: mutation.query ?? '',
+		skill: 'delete',
+	})
+	const triggerKey = normalized ? buildTriggerKey(normalized) : undefined
+	for (const [key, item] of currentByTrigger.entries()) {
+		if (mutation.id && item.id !== mutation.id) continue
+		if (!mutation.id && triggerKey && key !== triggerKey) continue
+		if (!mutation.id && !triggerKey) continue
+		currentByTrigger.delete(key)
+		removed.push(item)
+	}
+	return removed
+}
+
+export async function applyAgentSkillMutations(args: { mutations: AgentSkillMutation[] }): Promise<{
+	upserted: AgentSkillItem[]
+	deleted: AgentSkillItem[]
+}> {
+	const currentByTrigger = new Map(loadItems().map((item) => [buildTriggerKey(item), item]))
+	const now = Date.now()
+	const upserted: AgentSkillItem[] = []
+	const deleted: AgentSkillItem[] = []
+	for (const mutation of args.mutations ?? []) {
+		if (mutation?.action === 'delete') {
+			deleted.push(...deleteAgentSkillMutation(currentByTrigger, mutation))
+			continue
+		}
+		if (mutation?.action !== 'upsert') continue
+		const normalized = normalizeDraft(mutation.item)
+		if (!normalized) continue
+		const triggerKey = buildTriggerKey(normalized)
+		const existing = currentByTrigger.get(triggerKey)
+		const nextItem: AgentSkillItem = existing
+			? {
+				...existing,
+				...normalized,
+				createdAt: existing.createdAt,
+				updatedAt: now,
+			}
+			: {
+				id: triggerKey,
+				createdAt: now,
+				updatedAt: now,
+				...normalized,
+			}
+		currentByTrigger.set(triggerKey, nextItem)
+		upserted.push(nextItem)
+	}
+	const nextItems = [...currentByTrigger.values()]
+		.sort((left, right) => right.updatedAt - left.updatedAt)
+		.slice(0, MAX_SKILL_ITEMS)
+	saveItems(nextItems)
+	return { upserted, deleted }
 }
 
 export async function searchAgentSkills(args: {

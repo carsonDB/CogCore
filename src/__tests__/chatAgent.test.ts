@@ -281,6 +281,74 @@ describe('ChatAgent.addTool', () => {
 		}))
 	})
 
+	it('merges onInitialContext output into the first instruction only', async () => {
+		const agent = new WorkerAgent({
+			cog: createTestCog(),
+			persistence: false,
+		})
+		agent.onInitialContext(({ instruction, context }) => {
+			expect(instruction).toBe('Do it')
+			expect(context).toEqual({ context: 'Caller context' })
+			return { context: 'Loaded initial context' }
+		})
+		const nextMessageSpy = vi.spyOn(agent, 'nextMessage').mockImplementation(async () => {
+			agent.setReturnedValue({ ok: true })
+			return {
+				resultText: 'ok',
+				usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+				info: undefined,
+			} as any
+		})
+
+		await agent.sendInstruction('Do it', { context: 'Caller context' })
+		await agent.sendInstruction('Do it again', { context: 'Second context' })
+
+		expect(nextMessageSpy).toHaveBeenNthCalledWith(1, expect.objectContaining({
+			role: 'user',
+			instruction: 'Do it',
+			context: 'Loaded initial context\n\nCaller context',
+		}))
+		expect(nextMessageSpy).toHaveBeenNthCalledWith(2, expect.objectContaining({
+			role: 'user',
+			instruction: 'Do it again',
+			context: 'Second context',
+		}))
+	})
+
+	it('binds onInitialContext subagents with inherited runtime context', async () => {
+		const parentCog = createTestCog()
+		const parent = new WorkerAgent({
+			cog: parentCog,
+			persistence: false,
+		})
+		const seen: Array<{ cog?: CogCore; session: unknown; labels: string[] }> = []
+		parent.onInitialContext(({ subAgent }) => {
+			const child = subAgent(WorkerAgent, {})
+			seen.push({
+				cog: child.cog,
+				session: child.session,
+				labels: parent.getSubAgentTree().map(node => node.label),
+			})
+			return { context: 'Subagent-loaded context' }
+		})
+		vi.spyOn(parent, 'nextMessage').mockImplementation(async () => {
+			parent.setReturnedValue({ ok: true })
+			return {
+				resultText: 'ok',
+				usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+				info: undefined,
+			} as any
+		})
+
+		await parent.sendInstruction('Do it')
+
+		expect(seen).toEqual([{
+			cog: parentCog,
+			session: parent.session,
+			labels: ['WorkerAgent'],
+		}])
+	})
+
 	it('returns WorkerAgent return payload from sendInstruction', async () => {
 		const cog = createTestCog(new ReturnToolProvider())
 		const worker = new WorkerAgent({

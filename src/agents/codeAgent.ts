@@ -7,10 +7,11 @@ import type {
 	SandboxWorkerExecWithBuildApiResult,
 	SandboxWorkerExecutionErrorDetails,
 } from '../sandbox/sandboxTypes.js'
-import { type AgentAssetStore, type AgentSession } from './agent.js'
+import { type AgentAssetStore, type AgentSession, type SubAgentHelper } from './agent.js'
 import type { CogCore } from '../setup.js'
 import { ApiAgent, type ApiAgentExtendGraph } from './apiAgent.js'
 import type { AgentBudgetDecision } from './agentBudget.js'
+import { applyAgentSkillMutations } from './agentSkillStore.js'
 import type { ApiSpecJson, ApiSpecLoader } from './apiSpecRegistry.js'
 import {
 	buildCodeAgentVerificationSummary,
@@ -25,7 +26,8 @@ import { applyContextHunkByContent, splitContextHunks } from './codeUtils.js'
 import { parseJsonWithRepair } from './jsonUtils.js'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 import { WorkerAgent } from './workerAgent.js'
-import type { LLM } from './llm.js'
+import { LLM } from './llm.js'
+import { SkillAgent } from './skillAgent.js'
 
 export type CodeAgentApiConfig = {
 	entryPoint: SandboxEntryPoint
@@ -61,15 +63,12 @@ type CodeAgentReturnState = {
 	resultText: string
 }
 
-type CodeBufferMetadata = {
-	current_code_line_count: number
-	current_code_non_empty_line_count: number
-	current_code_token_count: number
-	current_code_is_empty: boolean
-}
+type CodeBufferState =
+	| { current_code: 'empty' }
+	| { current_code_line_count: number }
 
 type CodeBufferSnapshot = {
-	state: CodeBufferMetadata
+	state: CodeBufferState
 	semanticSnapshot?: CodeSemanticSnapshot
 }
 
@@ -98,7 +97,7 @@ function buildDefaultCodeAgentSystemPrompt(): string {
 const CODE_AGENT_RETURN_PROMPT = [
 	'When the run is complete, call return({ response }) to stop the agent.',
 	'Success shape when useful: response = { status: "success", message? }.',
-	'Failure shape when blocked or failed: response = { status: "fail", reason?, message? }.',
+	'Failure shape when blocked or failed: response = { status: "fail", reason, message? }.',
 ].join('\n')
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -111,7 +110,18 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([
 	z.record(z.string(), jsonValueSchema),
 ]))
 
-const codeAgentReturnResponseSchema = jsonValueSchema
+const codeAgentReturnResponseSchema = jsonValueSchema.superRefine((value, ctx) => {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return
+	const status = (value as Record<string, JsonValue>).status
+	if (status !== 'fail') return
+	const reason = (value as Record<string, JsonValue>).reason
+	if (typeof reason === 'string' && reason.trim()) return
+	ctx.addIssue({
+		code: z.ZodIssueCode.custom,
+		path: ['reason'],
+		message: 'reason is required when status is "fail"',
+	})
+})
 
 function stringifyReturnPayload(returned: unknown, fallback: string): string {
 	if (typeof returned === 'string') {
@@ -224,18 +234,6 @@ export class CodeAgent extends WorkerAgent {
 			media: false,
 			debug: args.debug ?? true,
 			maxToolCalling: args.maxToolCalling,
-			skills: {
-				agentType: 'code-agent',
-				entryPoint,
-				evidenceKind: 'successful-run',
-				preloadInitialContext: true,
-				isSuccess: (response) => {
-					const status = typeof response === 'object' && response && 'status' in response
-						? String((response as { status?: unknown }).status ?? '').trim().toLowerCase()
-						: ''
-					return status === 'success'
-				},
-			},
 		})
 		this.onReturn({
 			prompt: CODE_AGENT_RETURN_PROMPT,
@@ -268,6 +266,10 @@ export class CodeAgent extends WorkerAgent {
 		this.api = api
 		this.sandboxClient = new SandboxClientCore(api.sandbox)
 		this.buildApiPayload = args.buildApiPayload
+		this.onInitialContext(async ({ instruction, subAgent }) => {
+			const skillSection = await this.loadInitialSkillContext(instruction, subAgent)
+			return skillSection ? { context: skillSection } : undefined
+		})
 
 		this.addTool({
 			name: 'explore_api',
@@ -370,7 +372,7 @@ export class CodeAgent extends WorkerAgent {
 				if (!code) {
 					throw new Error('edit_code requires non-empty current code. Use write_code first.')
 				}
-				const originalMetadata = this.getCodeBufferMetadata(code)
+				const originalMetadata = this.getCodeBufferState(code)
 				let updatedCode = code
 				let appliedHunks = 0
 				for (let index = 0; index < hunks.length; index += 1) {
@@ -396,7 +398,7 @@ export class CodeAgent extends WorkerAgent {
 					}
 				}
 				this.authoredSource = updatedCode
-				const updatedMetadata = this.getCodeBufferMetadata(updatedCode)
+				const updatedMetadata = this.getCodeBufferState(updatedCode)
 				setToolState({ forUser: 'Editing code...', path: ['edit_code'] })
 				try {
 					const preflightFailure = await this.getToolPreflightFailure(updatedCode, 'edit_code', { signal: stopSignal })
@@ -408,8 +410,8 @@ export class CodeAgent extends WorkerAgent {
 								ok: true,
 								kind: 'edit_code',
 								applied_hunks: appliedHunks,
-								original_lines: originalMetadata.current_code_line_count,
-								updated_lines: updatedMetadata.current_code_line_count,
+								original_lines: this.getCodeBufferLineCount(originalMetadata),
+								updated_lines: this.getCodeBufferLineCount(updatedMetadata),
 								test: {
 									enabled: true,
 									...preflightFailure,
@@ -426,8 +428,8 @@ export class CodeAgent extends WorkerAgent {
 							ok: true,
 							kind: 'edit_code',
 							applied_hunks: appliedHunks,
-							original_lines: originalMetadata.current_code_line_count,
-							updated_lines: updatedMetadata.current_code_line_count,
+							original_lines: this.getCodeBufferLineCount(originalMetadata),
+							updated_lines: this.getCodeBufferLineCount(updatedMetadata),
 							test,
 						},
 					}
@@ -447,14 +449,15 @@ export class CodeAgent extends WorkerAgent {
 			callback: async ({ startLine, endLine }) => {
 				const code = this.authoredSource ?? ''
 				const snapshot = this.getCodeBufferSnapshot(code)
-				const rawLines = snapshot.state.current_code_is_empty ? [] : code.split(/\r\n|\n/)
-				const lineCount = snapshot.state.current_code_line_count
+				const codeIsEmpty = this.isCodeBufferEmpty(snapshot.state)
+				const rawLines = codeIsEmpty ? [] : code.split(/\r\n|\n/)
+				const lineCount = this.getCodeBufferLineCount(snapshot.state)
 
-				if (snapshot.state.current_code_is_empty) {
+				if (codeIsEmpty) {
 					return {
 						forUser: 'Current code is empty.',
 						forAI: {
-							code: '',
+							code: '<empty>',
 							state: {
 								...snapshot.state,
 							},
@@ -512,7 +515,10 @@ export class CodeAgent extends WorkerAgent {
 			|| trimmedReason
 			|| stringifyReturnPayload(returned, this.operationMode === 'read' ? 'read completed' : 'write completed')
 		const snapshot = this.getCodeBufferSnapshot(this.authoredSource)
-		if (status === 'success' && this.runMode === 'write' && snapshot.state.current_code_is_empty) {
+		if (status === 'fail' && !trimmedReason) {
+			throw new Error('return with status="fail" requires a non-empty reason.')
+		}
+		if (status === 'success' && this.runMode === 'write' && this.isCodeBufferEmpty(snapshot.state)) {
 			throw new Error('return with status="success" requires non-empty code for write runs. Use write_code or edit_code first, or return fail.')
 		}
 		if (status === 'success' && this.runMode === 'write' && typeof this.testCallback === 'function' && !this.hasSuccessfulTestResult()) {
@@ -530,6 +536,78 @@ export class CodeAgent extends WorkerAgent {
 		const returned = this.getReturnedValue<unknown>()
 		if (returned === undefined) return
 		this.setReturnStateFromResponse(returned)
+		void this.persistRunSkillMutations(returned)
+	}
+
+	private hasSkillAgentRuntime(): boolean {
+		if (this.cog) return true
+		const transport = this.llm.transportConfig
+		return !!transport?.baseUrl || (Array.isArray(transport?.llms) && transport.llms.length > 0)
+	}
+
+	private createSkillAgent(): SkillAgent {
+		return new SkillAgent({
+			cog: this.cog,
+			session: this.session,
+			llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
+		})
+	}
+
+	private isSuccessfulSkillRun(response: unknown): boolean {
+		const status = typeof response === 'object' && response && 'status' in response
+			? String((response as { status?: unknown }).status ?? '').trim().toLowerCase()
+			: ''
+		return status === 'success'
+	}
+
+	private async loadInitialSkillContext(instruction: string, subAgent?: SubAgentHelper): Promise<string | undefined> {
+		const normalizedInstruction = this.normalizeSkillInstruction(instruction)
+		if (!normalizedInstruction) return undefined
+		try {
+			const skillAgent = subAgent
+				? subAgent(SkillAgent, {
+					llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
+				})
+				: this.createSkillAgent()
+			return await skillAgent.load({
+				instruction: normalizedInstruction,
+				entryPoint: this.api.entryPoint,
+				preferredAgentType: 'code-agent',
+				mode: this.operationMode,
+				limit: 4,
+			})
+		} catch (error) {
+			if (this.debugEnabled) console.warn('[CodeAgent] Failed to load learned skills.', {
+				entryPoint: this.api.entryPoint,
+				error,
+			})
+			return undefined
+		}
+	}
+
+	private async persistRunSkillMutations(response: unknown): Promise<void> {
+		const instruction = this.normalizeSkillInstruction(this.currentInstruction)
+		if (!instruction || !this.hasSkillAgentRuntime()) return
+		try {
+			const skillAgent = this.createSkillAgent()
+			const mutations = await skillAgent.distillMutations({
+				agentType: 'code-agent',
+				entryPoint: this.api.entryPoint,
+				mode: this.operationMode,
+				instruction,
+				messages: this.messages,
+				finalResponse: response,
+				evidenceKind: this.isSuccessfulSkillRun(response) ? 'successful-run' : 'failed-run',
+			})
+			if (mutations.length > 0) {
+				await applyAgentSkillMutations({ mutations })
+			}
+		} catch (error) {
+			if (this.debugEnabled) console.warn('[CodeAgent] Failed to persist distilled skill mutations.', {
+				entryPoint: this.api.entryPoint,
+				error,
+			})
+		}
 	}
 
 	private async execute(args: { code: string; payload: unknown }, options?: { signal?: AbortSignal }) {
@@ -601,29 +679,31 @@ export class CodeAgent extends WorkerAgent {
 		}
 	}
 
-	private getCodeBufferMetadata(code?: string): CodeBufferMetadata {
+	private getCodeBufferState(code?: string): CodeBufferState {
 		const currentCode = typeof code === 'string' ? code : ''
 		if (!currentCode) {
 			return {
-				current_code_line_count: 0,
-				current_code_non_empty_line_count: 0,
-				current_code_token_count: 0,
-				current_code_is_empty: true,
+				current_code: 'empty',
 			}
 		}
 
 		const lines = currentCode.split(/\r\n|\n/)
 		return {
 			current_code_line_count: lines.length,
-			current_code_non_empty_line_count: lines.filter(line => line.trim().length > 0).length,
-			current_code_token_count: countEstimatedTokens(currentCode),
-			current_code_is_empty: false,
 		}
+	}
+
+	private isCodeBufferEmpty(state: CodeBufferState): boolean {
+		return 'current_code' in state && state.current_code === 'empty'
+	}
+
+	private getCodeBufferLineCount(state: CodeBufferState): number {
+		return 'current_code_line_count' in state ? state.current_code_line_count : 0
 	}
 
 	private getCodeBufferSnapshot(code?: string): CodeBufferSnapshot {
 		return {
-			state: this.getCodeBufferMetadata(code),
+			state: this.getCodeBufferState(code),
 			semanticSnapshot: buildCodeSemanticSnapshot(code),
 		}
 	}
@@ -705,10 +785,6 @@ export class CodeAgent extends WorkerAgent {
 			'Use loaded learned skills first when they directly match the task.',
 			'Do not guess APIs or schema fields. If learned skills and current context are insufficient, use explore_api before editing code.',
 		)
-		const skillSection = await super.buildInitialInstructionContext(instruction).catch(() => undefined)
-		if (skillSection) {
-			lines.push(skillSection)
-		}
 		return lines.join('\n')
 	}
 
@@ -933,12 +1009,8 @@ export class CodeAgent extends WorkerAgent {
 		return this.getLatestAssistantText() || this.returnState.resultText
 	}
 
-	protected override normalizeInstructionForSkills(instruction: string): string {
+	private normalizeSkillInstruction(instruction: string): string {
 		return String(this.currentInstruction || instruction || '').trim()
-	}
-
-	protected override getSkillOperationMode() {
-		return this.operationMode
 	}
 
 	async getCodeExecutionResult(args: {

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import type { ChatMessage } from './chatTypes.js'
-import type { AgentSkillDraft, AgentSkillEvidenceKind, AgentSkillMode } from './agentSkillStore.js'
+import type { AgentSkillDraft, AgentSkillEvidenceKind, AgentSkillMode, AgentSkillMutation } from './agentSkillStore.js'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 export type AgentSkillDistillInput = {
@@ -19,16 +19,19 @@ const MAX_TEXT_TOKENS = 175
 
 export const distilledSkillSchema = z.object({
 	items: z.array(z.object({
+		action: z.enum(['upsert', 'delete']).optional(),
+		id: z.string().trim().min(1).optional(),
 		query: z.string().trim().min(1),
-		skill: z.string().trim().min(1),
+		skill: z.string().trim().min(1).optional(),
+		reason: z.string().trim().min(1).optional(),
 	})).max(5),
 })
 
 export type DistilledSkillResponse = z.infer<typeof distilledSkillSchema>
 
 export const DISTILL_AGENT_SYSTEM_PROMPT = [
-	'You are SkillAgent, a strict extractor of reusable skills from successful agent runs.',
-	'Return only compact query/skill pairs. Return zero items when there is no reusable skill.',
+	'You are SkillAgent, a strict maintainer of reusable agent skills.',
+	'Return compact skill mutations. Return zero items when there is no reusable store change.',
 ].join('\n')
 
 function clipText(value: unknown, maxTokens = MAX_TEXT_TOKENS): string | undefined {
@@ -77,13 +80,17 @@ function serializeTrace(messages: ChatMessage[]): Array<Record<string, unknown>>
 
 export function buildSkillDistillPrompt(args: AgentSkillDistillInput): string {
 	return [
-		'Successful run. Extract reusable learned shortcuts only.',
-		'Return at most 5 atomic query/skill pairs.',
+		args.evidenceKind === 'failed-run'
+			? 'Failed run. Extract only reusable corrections to the skill store.'
+			: 'Successful run. Extract reusable learned shortcuts only.',
+		'Return at most 5 atomic skill mutations.',
 		'Each query should describe the future request pattern that should retrieve the skill.',
-		'Each skill should state the fastest successful future action or constraint, not a recap of the whole run.',
+		'For upsert, each skill should state the fastest verified future action or constraint, not a recap of the whole run.',
+		'For delete, identify a stored skill by id or exact trigger fields when the trace proves it is wrong or harmful.',
 		'If a stable exact identifier, path, command, or argument was verified, preserve it so future runs can skip broad lookup.',
 		'Keep one trigger and one behavior per item. Do not merge unrelated lessons.',
-		'Only keep skills directly supported by successful tool results or the final successful path.',
+		'Only upsert skills directly supported by successful tool results or the final successful path.',
+		'Use delete only for stale or contradicted skills directly implicated by the run.',
 		'Do not copy task-specific content, long code, failed guesses, or incidental object names.',
 		`Agent type: ${args.agentType}`,
 		args.entryPoint ? `Entry point: ${args.entryPoint}` : '',
@@ -93,6 +100,36 @@ export function buildSkillDistillPrompt(args: AgentSkillDistillInput): string {
 		args.finalResponse !== undefined ? `Final response:\n${clipText(args.finalResponse, 500)}` : '',
 		`Trace:\n${JSON.stringify(serializeTrace(args.messages), null, 2)}`,
 	].filter(Boolean).join('\n\n')
+}
+
+export function normalizeDistilledSkillMutation(
+	args: Pick<AgentSkillDistillInput, 'agentType' | 'entryPoint' | 'mode'>,
+	item: DistilledSkillResponse['items'][number],
+): AgentSkillMutation | null {
+	const action = item.action ?? 'upsert'
+	if (action === 'delete') {
+		return {
+			action: 'delete',
+			id: item.id,
+			agentType: args.agentType,
+			entryPoint: args.entryPoint,
+			mode: args.mode,
+			query: String(item.query ?? '').trim().replace(/\s+/g, ' '),
+			reason: item.reason ? String(item.reason).trim().replace(/\s+/g, ' ') : undefined,
+		}
+	}
+	const skill = String(item.skill ?? '').trim().replace(/\s+/g, ' ')
+	if (!skill) return null
+	return {
+		action: 'upsert',
+		item: {
+			agentType: args.agentType,
+			entryPoint: args.entryPoint,
+			mode: args.mode,
+			query: String(item.query ?? '').trim().replace(/\s+/g, ' '),
+			skill,
+		},
+	}
 }
 
 export function normalizeDistilledSkillItem(

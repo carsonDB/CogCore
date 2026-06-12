@@ -1,8 +1,6 @@
-import { LLM } from './llm.js'
 import { z } from 'zod'
 
 import type { AgentBudgetDecision } from './agentBudget.js'
-import { addAgentSkillItems } from './agentSkillStore.js'
 import {
 	AgentBase,
 	type AgentConfig,
@@ -44,8 +42,6 @@ type AgentReturnToolConfig = {
 	maxRejectedReturns?: number
 }
 
-type AgentSkillConfig = NonNullable<AgentConfig['skills']>
-
 function normalizeMaxRejectedReturns(value: unknown): number {
 	if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_MAX_REJECTED_RETURNS
 	return Math.max(0, Math.floor(value))
@@ -76,7 +72,6 @@ export class WorkerAgent extends AgentBase {
 	#rejectedReturnCount = 0
 	#returnToolRegistered = false
 	#returnToolKind?: 'default' | 'custom'
-	readonly #skillConfig?: AgentSkillConfig
 
 	constructor(args: WorkerAgentConfig) {
 		const systemPrompt = [
@@ -88,7 +83,6 @@ export class WorkerAgent extends AgentBase {
 			systemPrompt,
 			persistence: args.persistence ?? false,
 		})
-		this.#skillConfig = args.skills
 	}
 
 	protected override hasReturnTool(): boolean {
@@ -118,46 +112,12 @@ export class WorkerAgent extends AgentBase {
 		super.handleBudgetStop(decision)
 	}
 
-	protected override async buildInitialInstructionContext(instruction: string): Promise<string | undefined> {
-		const skillConfig = this.#skillConfig
-		if (!skillConfig?.preloadInitialContext) return undefined
-		const normalizedInstruction = this.normalizeInstructionForSkills(instruction)
-		if (!normalizedInstruction) return undefined
-		if (!this.hasSkillAgentRuntime()) {
-			return await this.buildSkillContext({
-				instruction: normalizedInstruction,
-				entryPoint: this.resolveSkillEntryPoint(),
-				preferredAgentType: skillConfig.agentType,
-				mode: this.getSkillOperationMode(),
-				limit: 4,
-			})
-		}
-		try {
-			const { SkillAgent } = await import('./skillAgent.js')
-			const skillAgent = new SkillAgent({
-				cog: this.cog,
-				session: this.session,
-				llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
-			})
-			return await skillAgent.load({
-				instruction: normalizedInstruction,
-				entryPoint: this.resolveSkillEntryPoint(),
-				preferredAgentType: skillConfig.agentType,
-				mode: this.getSkillOperationMode(),
-				limit: 4,
-			})
-		} catch (error) {
-			if (this.debugEnabled) console.warn(`[${this.constructor.name}] Failed to load learned skills.`, {
-				entryPoint: this.resolveSkillEntryPoint(),
-				error,
-			})
-			return undefined
-		}
-	}
-
 	async sendInstruction(instruction: string, context?: AgentInstructionInput): Promise<WorkerAgentInstructionResult> {
 		this.startInstructionRun()
 		this.clearReturnedValue()
+		if (this.#returnToolKind === undefined && this.constructor === WorkerAgent) {
+			this.ensureReturnTool()
+		}
 		const msg = await this.buildUserInstructionMessage(instruction, context)
 		let result = await this.sendPreparedInstruction(msg)
 
@@ -177,16 +137,11 @@ export class WorkerAgent extends AgentBase {
 			})
 		}
 
-		const returnedValue = this.getReturnedValue()
-		if (returnedValue !== undefined) {
-			void this.persistSkillsFromSuccessfulReturn(instruction, returnedValue)
-		}
-
 		return {
 			...result,
-			...(returnedValue !== undefined
+			...(this.getReturnedValue() !== undefined
 				? {
-					response: returnedValue,
+					response: this.getReturnedValue(),
 				}
 				: {}),
 		}
@@ -330,52 +285,4 @@ export class WorkerAgent extends AgentBase {
 		].join('\n')
 	}
 
-	protected resolveSkillEntryPoint(): string | undefined {
-		const value = this.#skillConfig?.entryPoint
-		if (typeof value === 'function') {
-			const resolved = value()
-			return typeof resolved === 'string' ? resolved.trim() || undefined : undefined
-		}
-		return typeof value === 'string' ? value.trim() || undefined : undefined
-	}
-
-	private hasSkillAgentRuntime(): boolean {
-		if (this.cog) return true
-		const transport = this.llm.transportConfig
-		return !!transport?.baseUrl || (Array.isArray(transport?.llms) && transport.llms.length > 0)
-	}
-
-	protected async persistSkillsFromSuccessfulReturn(instruction: string, response: unknown): Promise<void> {
-		const skillConfig = this.#skillConfig
-		if (!skillConfig) return
-		if (typeof skillConfig.isSuccess === 'function' && !skillConfig.isSuccess(response)) return
-		const normalizedInstruction = this.normalizeInstructionForSkills(instruction)
-		if (!normalizedInstruction) return
-		if (!this.hasSkillAgentRuntime()) return
-		try {
-			const { SkillAgent } = await import('./skillAgent.js')
-			const skillAgent = new SkillAgent({
-				cog: this.cog,
-				session: this.session,
-				llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
-			})
-			const items = await skillAgent.distill({
-				agentType: skillConfig.agentType,
-				entryPoint: this.resolveSkillEntryPoint(),
-				mode: this.getSkillOperationMode(),
-				instruction: normalizedInstruction,
-				messages: this.messages,
-				finalResponse: response,
-				evidenceKind: skillConfig.evidenceKind,
-			})
-			if (items.length > 0) {
-				await addAgentSkillItems({ items })
-			}
-		} catch (error) {
-			if (this.debugEnabled) console.warn(`[${this.constructor.name}] Failed to persist distilled skills.`, {
-				entryPoint: this.resolveSkillEntryPoint(),
-				error,
-			})
-		}
-	}
 }

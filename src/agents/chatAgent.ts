@@ -4,6 +4,7 @@ import {
 	type AgentConfig,
 	type AgentInstructionInput,
 	type AgentInstructionContext,
+	type AgentInitialContextHookContext,
 	AgentBackend,
 	type ImageNaturalSize,
 } from './agent.js'
@@ -172,6 +173,7 @@ export class ChatAgent extends AgentBase {
 	#lastTurnStats: LLMStats = zeroStats()
 	#turnStartedAt?: number
 	#lastTurnExecutionTimeMs = 0
+	#hydratedMessageCount = 0
 	#versionSnapshotsByTurnId = new Map<string, unknown>()
 
 	constructor(args: ChatAgentConfig) {
@@ -197,6 +199,14 @@ export class ChatAgent extends AgentBase {
 			registerPlanningTools(this)
 		}
 		registerRecallTool(this)
+		this.onInitialContext(async ({ instruction, context, subAgent, setToolState }) => {
+			const normalizedContext = this.normalizeInstructionContext(instruction, context)
+			const recallNotes = await this.#buildInitialRecallNotes(instruction, normalizedContext?.context, this.messages, {
+				subAgent,
+				setToolState,
+			})
+			return recallNotes ? { context: mergeRecallContext(undefined, recallNotes) } : undefined
+		})
 		const loaded = this.backend.loadMessages()
 		if (loaded.length > 0) {
 			super.setMessages(loaded, { hydrating: true })
@@ -232,21 +242,28 @@ export class ChatAgent extends AgentBase {
 		return `turn-${Date.now()}-${Math.random().toString(16).slice(2)}`
 	}
 
-	async #buildPreparedRecallContext(
+	async #buildInitialRecallNotes(
 		instruction: string,
 		context: string | undefined,
 		historyMessages: ChatMessage[] = this.messages,
+		helpers?: Pick<AgentInitialContextHookContext, 'subAgent' | 'setToolState'>,
 	): Promise<string | undefined> {
-		const priorHistory = getPriorHistoryMessages(historyMessages)
-		if (priorHistory.length === 0) return context
+		const recallMessages = this.#hydratedMessageCount > 0
+			? historyMessages.slice(this.#hydratedMessageCount)
+			: historyMessages
+		const priorHistory = getPriorHistoryMessages(recallMessages)
+		if (priorHistory.length === 0) return undefined
 
 			try {
-				this.setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
-			const recallAgent = new RecallAgent({
-				cog: this.cog,
-				session: this.session,
-				historyMessages: priorHistory,
-			})
+			const setToolState = helpers?.setToolState ?? ((state) => this.setToolState(state))
+				setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
+			const recallAgent = helpers?.subAgent
+				? helpers.subAgent(RecallAgent, { historyMessages: priorHistory })
+				: new RecallAgent({
+					cog: this.cog,
+					session: this.session,
+					historyMessages: priorHistory,
+				})
 			try {
 				const offUpdate = recallAgent.onUpdate((messages) => {
 					for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -254,13 +271,13 @@ export class ChatAgent extends AgentBase {
 						if (message?.role === 'tool') {
 							const text = String(message.forUser ?? '').trim()
 							if (!text) continue
-							this.setToolState({ forUser: text, path: ['recallAgent'] })
+							setToolState({ forUser: text, path: ['recallAgent'] })
 							return
 						}
 						if (message?.role === 'assistant') {
 							const text = String(message.content ?? '').trim()
 							if (!text) continue
-							this.setToolState({ forUser: text, path: ['recallAgent'] })
+							setToolState({ forUser: text, path: ['recallAgent'] })
 							return
 						}
 					}
@@ -271,18 +288,18 @@ export class ChatAgent extends AgentBase {
 						context,
 					}))
 					const recallNotes = String(resultText ?? '').trim()
-					return mergeRecallContext(context, recallNotes)
+					return recallNotes || undefined
 				} finally {
 					offUpdate()
 				}
 			} finally {
 				recallAgent.clear()
-				this.setToolState(undefined)
+				setToolState(undefined)
 			}
 		} catch (error) {
-			this.setToolState(undefined)
+			;(helpers?.setToolState ?? ((state) => this.setToolState(state)))(undefined)
 			if (this.debugEnabled) console.warn('Failed to prepare recall context before sending user message', { error })
-			return context
+			return undefined
 		}
 	}
 
@@ -392,6 +409,11 @@ export class ChatAgent extends AgentBase {
 	}
 
 	override setMessages(next: ChatMessage[], options?: { syncLLM?: boolean; hydrating?: boolean }) {
+		if (options?.hydrating) {
+			this.#hydratedMessageCount = next.length
+		} else if (next.length < this.#hydratedMessageCount) {
+			this.#hydratedMessageCount = next.length
+		}
 		this.backend.saveMessages(next)
 		this.#cleanupVersionSnapshots(next)
 		super.setMessages(next, options)
@@ -501,14 +523,12 @@ export class ChatAgent extends AgentBase {
 		this.state.status = 'request'
 		this.state.streamText = ''
 		this.state.streamReasoningChars = 0
-		const historyBeforeTurn = [...this.messages]
 		const normalizedContext = this.normalizeInstructionContext(instruction, extra)
-		const mergedContext = mergeCurrentTimeContext(mergeUserContextWithAttachedAssets(normalizedContext?.context, normalizedContext?.images))
 		const pendingMessage: UserMessage = {
 			role: 'user',
 			instruction,
 			turnId,
-			context: mergedContext,
+			context: normalizedContext?.context,
 			status: extra?.status,
 			images: normalizedContext?.images,
 			imageDetail: normalizedContext?.imageDetail,
@@ -524,13 +544,26 @@ export class ChatAgent extends AgentBase {
 			}
 		}
 
-		const preparedImages = await this.prepareImagesForModel(normalizedContext?.images)
-		const preparedRecallContext = await this.#buildPreparedRecallContext(instruction, mergedContext, historyBeforeTurn)
-		const msg: UserMessage = preparedRecallContext === mergedContext && preparedImages === pendingMessage.images
-			? pendingMessage
+		const mergedContext = mergeCurrentTimeContext(mergeUserContextWithAttachedAssets(normalizedContext?.context, normalizedContext?.images))
+		const prepared = await this.prepareInitialInstruction(instruction, {
+			...normalizedContext,
+			context: mergedContext,
+		})
+		const preparedMessage: UserMessage = {
+			role: 'user',
+			instruction: prepared.instruction,
+			turnId,
+			context: prepared.context?.context,
+			status: extra?.status,
+			images: prepared.context?.images,
+			imageDetail: prepared.context?.imageDetail,
+		}
+
+		const preparedImages = await this.prepareImagesForModel(prepared.context?.images)
+		const msg: UserMessage = preparedImages === preparedMessage.images
+			? preparedMessage
 			: {
-				...pendingMessage,
-				context: preparedRecallContext,
+				...preparedMessage,
 				images: preparedImages,
 			}
 		this.#replaceTurnMessage(turnId, msg)
@@ -551,13 +584,17 @@ export class ChatAgent extends AgentBase {
 			const status = context && typeof context === 'object' && 'status' in context
 				? context.status
 				: undefined
+			const prepared = await this.prepareInitialInstruction(instruction, {
+				...normalizedContext,
+				context: mergeCurrentTimeContext(normalizedContext?.context),
+			})
 			const msg: UserMessage = {
 				role: 'user',
-				instruction,
-				context: mergeCurrentTimeContext(normalizedContext?.context),
+				instruction: prepared.instruction,
+				context: prepared.context?.context,
 				status,
-				images: await this.prepareImagesForModel(normalizedContext?.images),
-				imageDetail: normalizedContext?.imageDetail,
+				images: await this.prepareImagesForModel(prepared.context?.images),
+				imageDetail: prepared.context?.imageDetail,
 			}
 			this.state.status = 'request'
 			this.state.streamText = ''

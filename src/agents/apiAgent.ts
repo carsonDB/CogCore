@@ -57,6 +57,7 @@ const MAX_API_AGENT_MAX_TOOL_CALL_WARNINGS = 1
 const DEFAULT_API_SEARCH_LIMIT = 20
 const DEFAULT_SEARCH_BRIEF_TOKENS = 40
 const DEFAULT_NODE_DOC_TOKENS = 120
+const DEFAULT_API_GRAPH_OUTLINE_TOKENS = 1000
 
 function isRecord(v: unknown): v is Record<string, unknown> {
 	return !!v && typeof v === 'object' && !Array.isArray(v)
@@ -158,67 +159,77 @@ function buildApiAgentSystemPrompt(args: { globals?: ApiGraphGlobal[] }): string
 	return [base, '', 'Globals (top-level variables available in the sandbox):', globalsBlock].join('\n')
 }
 
-function formatGraphRootsBrief(graph: APIGraph, maxRoots: number, maxChildrenPerRoot: number): string[] {
-	const roots = graph.search({
-		predicate: (node) => graph.parentsOf(node.id).length === 0,
-		limit: Number.POSITIVE_INFINITY,
-	})
-		.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-		.slice(0, maxRoots)
-
-	return roots.map((root) => {
-		const children = graph.childrenOf(root.id)
-			.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-		const preview = children.slice(0, maxChildrenPerRoot).map((child) => `${child.name} (${child.kind})`)
-		const suffix = children.length > preview.length ? ', ...' : ''
-		return preview.length > 0
-			? `- ${root.name} (${root.kind}): ${preview.join(', ')}${suffix}`
-			: `- ${root.name} (${root.kind})`
-	})
+function sortGraphNodesByNamePath(a: Readonly<APIGraphNode>, b: Readonly<APIGraphNode>): number {
+	return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
 }
 
-function formatGraphOutlineBrief(graph: APIGraph, maxRoots: number, maxChildrenPerRoot: number, maxGrandchildrenPerChild: number): string[] {
+function formatGraphBfsNamePathOutline(graph: APIGraph, maxTokens: number): string[] {
 	const roots = graph.search({
 		predicate: (node) => graph.parentsOf(node.id).length === 0,
 		limit: Number.POSITIVE_INFINITY,
 	})
-		.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-		.slice(0, maxRoots)
+		.sort(sortGraphNodesByNamePath)
 
 	const lines: string[] = []
-	for (const root of roots) {
-		lines.push(`- ${root.name} (${root.kind})`)
-		const children = graph.childrenOf(root.id)
-			.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-			.slice(0, maxChildrenPerRoot)
-		for (const child of children) {
-			const grandchildren = graph.childrenOf(child.id)
-				.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-			const preview = grandchildren
-				.slice(0, maxGrandchildrenPerChild)
-				.map((node) => `${node.name} (${node.kind})`)
-			const suffix = grandchildren.length > preview.length ? ', ...' : ''
-			lines.push(preview.length > 0
-				? `  - ${child.name} (${child.kind}): ${preview.join(', ')}${suffix}`
-				: `  - ${child.name} (${child.kind})`)
+	const queue = roots.map((node) => ({ node, path: [node.name] }))
+	const seenNodeIds = new Set<string>()
+	const seenPaths = new Set<string>()
+	let estimatedTokens = 0
+
+	while (queue.length > 0) {
+		const current = queue.shift()!
+		if (seenNodeIds.has(current.node.id)) continue
+		seenNodeIds.add(current.node.id)
+		const pathText = current.path.join('.')
+		if (seenPaths.has(pathText)) continue
+		seenPaths.add(pathText)
+
+		const line = `- ${pathText}`
+		const lineTokens = countEstimatedTokens(line)
+		if (lines.length > 0 && estimatedTokens + lineTokens > maxTokens) {
+			lines.push('- ...')
+			break
 		}
-		if (graph.childrenOf(root.id).length > children.length) {
-			lines.push('  - ...')
+		lines.push(line)
+		estimatedTokens += lineTokens
+
+		for (const child of graph.childrenOf(current.node.id).sort(sortGraphNodesByNamePath)) {
+			queue.push({ node: child, path: [...current.path, child.name] })
 		}
 	}
+
 	return lines
+}
+
+function formatGraphOutlineBrief(graph: APIGraph, maxTokens: number): string[] {
+	const max = Number.isFinite(maxTokens) ? Math.max(1, Math.floor(maxTokens)) : DEFAULT_API_GRAPH_OUTLINE_TOKENS
+	const lines = formatGraphBfsNamePathOutline(graph, max)
+	if (countEstimatedTokens(lines.join('\n')) <= max) return lines
+	return truncateTextToTokenLimit(lines.join('\n'), max).split('\n').filter(Boolean)
+}
+
+function getApiGraphOutlineTokenLimit(args: {
+	maxGraphOutlineTokens?: number
+	maxRoots?: number
+	maxChildrenPerRoot?: number
+	maxGrandchildrenPerChild?: number
+}): number {
+	if (typeof args.maxGraphOutlineTokens === 'number') return args.maxGraphOutlineTokens
+	const legacyLimit = [args.maxRoots, args.maxChildrenPerRoot, args.maxGrandchildrenPerChild]
+		.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+		.reduce((total, value) => total + Math.max(1, Math.floor(value)), 0)
+	return legacyLimit > 0 ? Math.min(DEFAULT_API_GRAPH_OUTLINE_TOKENS, legacyLimit * 20) : DEFAULT_API_GRAPH_OUTLINE_TOKENS
 }
 
 function buildApiAgentInitialContextBriefFromLoadedGraph(args: {
 	entryPoint: string
 	graph: APIGraph
 	globals?: ApiGraphGlobal[]
+	maxGraphOutlineTokens?: number
 	maxRoots?: number
 	maxChildrenPerRoot?: number
 	maxGrandchildrenPerChild?: number
 }): string {
-	const maxRoots = typeof args.maxRoots === 'number' ? Math.max(1, Math.floor(args.maxRoots)) : 5
-	const maxChildrenPerRoot = typeof args.maxChildrenPerRoot === 'number' ? Math.max(1, Math.floor(args.maxChildrenPerRoot)) : 4
 	const lines = [`Entry point: ${args.entryPoint}`]
 
 	const globalsBlock = formatGlobalsForPrompt(args.globals)
@@ -226,9 +237,9 @@ function buildApiAgentInitialContextBriefFromLoadedGraph(args: {
 		lines.push('Globals:', globalsBlock)
 	}
 
-	const rootsBlock = formatGraphRootsBrief(args.graph, maxRoots, maxChildrenPerRoot)
-	if (rootsBlock.length > 0) {
-		lines.push('Top-level API roots:', ...rootsBlock)
+	const outline = formatGraphOutlineBrief(args.graph, getApiGraphOutlineTokenLimit(args))
+	if (outline.length > 0) {
+		lines.push('API graph outline (BFS name paths only):', ...outline)
 	}
 
 	return lines.join('\n')
@@ -237,6 +248,7 @@ function buildApiAgentInitialContextBriefFromLoadedGraph(args: {
 export async function buildApiAgentInitialContextBrief(args: {
 	entryPoint: string
 	extendGraph?: ApiAgentExtendGraph
+	maxGraphOutlineTokens?: number
 	maxRoots?: number
 	maxChildrenPerRoot?: number
 	maxGrandchildrenPerChild?: number
@@ -250,6 +262,7 @@ export async function buildApiAgentInitialContextBrief(args: {
 		entryPoint,
 		graph,
 		globals,
+		maxGraphOutlineTokens: args.maxGraphOutlineTokens,
 		maxRoots: args.maxRoots,
 		maxChildrenPerRoot: args.maxChildrenPerRoot,
 		maxGrandchildrenPerChild: args.maxGrandchildrenPerChild,
@@ -809,13 +822,6 @@ export class ApiAgent extends WorkerAgent {
 			systemPrompt,
 			media: false,
 			debug: true,
-			skills: {
-				agentType: 'api-agent',
-				entryPoint,
-				evidenceKind: 'successful-api-answer',
-				preloadInitialContext: true,
-				isSuccess: (response) => typeof response === 'string' && response.trim().length > 0,
-			},
 		})
 		this.onReturn({
 			parameters: apiAgentReturnSchema,
@@ -935,10 +941,6 @@ export class ApiAgent extends WorkerAgent {
 			await super.buildInitialInstructionContext(instruction),
 		].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
 		return parts.join('\n\n') || undefined
-	}
-
-	protected override getSkillOperationMode() {
-		return 'other' as const
 	}
 
 	override async sendInstruction(instruction: string, context?: string | AgentInstructionContext) {
