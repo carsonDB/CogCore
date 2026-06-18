@@ -532,8 +532,9 @@ function validateOverloadArgs(
 	for (let index = 0; index < parameters.length; index += 1) {
 		const parameter = parameters[index]!
 		if (parameter.rest) {
+			const restElementType = getArrayElementTypeNode(parameter.type) ?? parameter.type
 			for (let restIndex = index; restIndex < args.length; restIndex += 1) {
-				issues.push(...validateValue(args[restIndex], parameter.type, `${path}.${parameter.name}[${restIndex - index}]`, cacheEntry))
+				issues.push(...validateValue(args[restIndex], restElementType, `${path}.${parameter.name}[${restIndex - index}]`, cacheEntry))
 			}
 			return issues
 		}
@@ -794,34 +795,35 @@ function wrapResultIfNeeded(
 	typeNode: ts.TypeNode | undefined,
 	path: string,
 	state: RuntimeTypeGuardState,
+	allowUnknownPropertyReads = false,
 ): unknown {
 	if (!typeNode || result === null || result === undefined) return result
 	const current = unwrapTypeNode(typeNode)
 	if (Array.isArray(result)) {
 		const elementType = getArrayElementTypeNode(current)
 		if (elementType && shouldWrapTypeNode(elementType, state.cacheEntry)) {
-			return state.wrapArray(result, elementType, path)
+			return state.wrapArray(result, elementType, path, allowUnknownPropertyReads)
 		}
 	}
 	if (isPromiseReference(current) && result && typeof (result as PromiseLike<unknown>).then === 'function') {
 		const inner = current.typeArguments?.[0]
 		if (!inner || !shouldWrapTypeNode(inner, state.cacheEntry)) return result
-		return Promise.resolve(result).then((resolved) => wrapResultIfNeeded(resolved, inner, path, state))
+		return Promise.resolve(result).then((resolved) => wrapResultIfNeeded(resolved, inner, path, state, allowUnknownPropertyReads))
 	}
 	const unionBranch = ts.isUnionTypeNode(current) ? getSingleNonNullableUnionBranch(current) : undefined
 	const effective = unionBranch ?? selectRuntimeWrappableBranch(result, current, state.cacheEntry) ?? current
 	if (!shouldWrapTypeNode(effective, state.cacheEntry)) return result
 	if (!result || (typeof result !== 'object' && typeof result !== 'function')) return result
-	return state.wrap(result as object, current, path)
+	return state.wrap(result as object, current, path, allowUnknownPropertyReads)
 }
 
 type RuntimeTypeGuardState = {
 	cacheEntry: GuardCacheEntry
 	proxiesByTarget: WeakMap<object, Map<string, unknown>>
 	wrappedFunctionsByTarget: WeakMap<Function, Map<string, unknown>>
-	wrap: (target: object, typeNode: ts.TypeNode, path: string) => unknown
-	wrapArray: (target: unknown[], elementType: ts.TypeNode, path: string) => unknown
-	wrapCallback: (callback: Function, typeNode: ts.TypeNode, path: string) => unknown
+	wrap: (target: object, typeNode: ts.TypeNode, path: string, allowUnknownPropertyReads?: boolean) => unknown
+	wrapArray: (target: unknown[], elementType: ts.TypeNode, path: string, allowUnknownPropertyReads?: boolean) => unknown
+	wrapCallback: (callback: Function, typeNode: ts.TypeNode, path: string, allowUnknownPropertyReads?: boolean) => unknown
 }
 
 function getArrayElementTypeNode(typeNode: ts.TypeNode | undefined): ts.TypeNode | undefined {
@@ -884,23 +886,28 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 		return merged
 	}
 
-	const wrapArgumentIfNeeded = (value: unknown, typeNode: ts.TypeNode | undefined, path: string): unknown => {
+	const wrapArgumentIfNeeded = (
+		value: unknown,
+		typeNode: ts.TypeNode | undefined,
+		path: string,
+		allowUnknownPropertyReads: boolean,
+	): unknown => {
 		if (!typeNode || value === null || value === undefined) return value
 		const current = unwrapTypeNode(typeNode)
 		const unionBranch = ts.isUnionTypeNode(current) ? getSingleNonNullableUnionBranch(current) : undefined
 		const effective = unionBranch ?? current
 		if (resolveFunctionOverloadsFromTypeNode(effective, cacheEntry)?.length) {
 			return typeof value === 'function'
-				? state.wrapCallback(value, effective, path) as unknown
+				? state.wrapCallback(value, effective, path, false) as unknown
 				: value
 		}
 		if (!shouldWrapTypeNode(effective, cacheEntry)) return value
 		if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value
-		return state.wrap(value as object, effective, path)
+		return state.wrap(value as object, effective, path, allowUnknownPropertyReads)
 	}
 
-	const wrapCallback = (callback: Function, typeNode: ts.TypeNode, path: string): unknown => {
-		const typeKey = typeNode.getText()
+	const wrapCallback = (callback: Function, typeNode: ts.TypeNode, path: string, allowUnknownPropertyReads = false): unknown => {
+		const typeKey = `${typeNode.getText()}:${allowUnknownPropertyReads ? 'host-read' : 'strict'}`
 		const cached = wrappedFunctionsByTarget.get(callback)?.get(typeKey)
 		if (cached) return cached
 
@@ -911,9 +918,15 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 			if (!validation.ok) throw validationError(`${path}()`, validation.issues, args)
 			const preparedArgs = validation.overload.parameters.map((parameter, index) => {
 				if (parameter.rest) {
-					return args.slice(index).map((entry, restIndex) => wrapArgumentIfNeeded(entry, parameter.type, `${path}().${parameter.name}[${restIndex}]`))
+					const restElementType = getArrayElementTypeNode(parameter.type) ?? parameter.type
+					return args.slice(index).map((entry, restIndex) => wrapArgumentIfNeeded(
+						entry,
+						restElementType,
+						`${path}().${parameter.name}[${restIndex}]`,
+						allowUnknownPropertyReads,
+					))
 				}
-				return wrapArgumentIfNeeded(args[index], parameter.type, `${path}().${parameter.name}`)
+				return wrapArgumentIfNeeded(args[index], parameter.type, `${path}().${parameter.name}`, allowUnknownPropertyReads)
 			}).flat()
 			const result = Reflect.apply(callback, this, preparedArgs)
 			return wrapResultIfNeeded(result, validation.overload.returnType, `${path}()`, state)
@@ -925,8 +938,8 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 		return wrappedCallback
 	}
 
-	const wrapArray = (target: unknown[], elementType: ts.TypeNode, path: string): unknown => {
-		const typeKey = `array:${elementType.getText()}`
+	const wrapArray = (target: unknown[], elementType: ts.TypeNode, path: string, allowUnknownPropertyReads = false): unknown => {
+		const typeKey = `array:${elementType.getText()}:${allowUnknownPropertyReads ? 'host-read' : 'strict'}`
 		const cached = proxiesByTarget.get(target)?.get(typeKey)
 		if (cached) return cached
 
@@ -934,12 +947,12 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 			get(currentTarget, prop, receiver) {
 				if (typeof prop === 'string' && isArrayIndexProperty(prop)) {
 					const raw = Reflect.get(currentTarget, prop, receiver)
-					return wrapResultIfNeeded(raw, elementType, `${path}[${prop}]`, state)
+					return wrapResultIfNeeded(raw, elementType, `${path}[${prop}]`, state, allowUnknownPropertyReads)
 				}
 				if (prop === Symbol.iterator) {
 					return function* wrappedIterator() {
 						for (let index = 0; index < currentTarget.length; index += 1) {
-							yield wrapResultIfNeeded(currentTarget[index], elementType, `${path}[${index}]`, state)
+							yield wrapResultIfNeeded(currentTarget[index], elementType, `${path}[${index}]`, state, allowUnknownPropertyReads)
 						}
 					}
 				}
@@ -960,13 +973,13 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 		return proxy
 	}
 
-	const wrap = (target: object, typeNode: ts.TypeNode, path: string): unknown => {
+	const wrap = (target: object, typeNode: ts.TypeNode, path: string, allowUnknownPropertyReads = false): unknown => {
 		const selectedTypeNode = resolveObjectSpec(typeNode, cacheEntry)
 			? typeNode
 			: selectRuntimeWrappableBranch(target, typeNode, cacheEntry) ?? typeNode
 		const spec = resolveObjectSpec(selectedTypeNode, cacheEntry)
 		if (!spec) return target
-		const typeKey = typeNode.getText()
+		const typeKey = `${typeNode.getText()}:${allowUnknownPropertyReads ? 'host-read' : 'strict'}`
 		const cached = proxiesByTarget.get(target)?.get(typeKey)
 		if (cached) return cached
 
@@ -992,6 +1005,9 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 					return raw
 				}
 				if (!resolvedMethodOverloads && !resolvedProperty && !activeSpec.indexSignature) {
+					// Host implementations may probe validated input objects to select a
+					// union branch. Strict unknown-property reads still apply to API outputs.
+					if (allowUnknownPropertyReads) return raw
 					throw unknownPropertyError({
 						path,
 						prop,
@@ -1013,9 +1029,21 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 						if (!validation.ok) throw validationError(`${path}.${prop}()`, validation.issues, args)
 						const preparedArgs = validation.overload.parameters.map((parameter, index) => {
 							if (parameter.rest) {
-								return args.slice(index).map((entry, restIndex) => wrapArgumentIfNeeded(entry, parameter.type, `${path}.${prop}().${parameter.name}[${restIndex}]`))
+								const restElementType = getArrayElementTypeNode(parameter.type) ?? parameter.type
+								return args.slice(index).map((entry, restIndex) => wrapArgumentIfNeeded(
+									entry,
+									restElementType,
+									`${path}.${prop}().${parameter.name}[${restIndex}]`,
+									// Methods on host-readable input objects are callbacks into user code.
+									!allowUnknownPropertyReads,
+								))
 							}
-							return wrapArgumentIfNeeded(args[index], parameter.type, `${path}.${prop}().${parameter.name}`)
+							return wrapArgumentIfNeeded(
+								args[index],
+								parameter.type,
+								`${path}.${prop}().${parameter.name}`,
+								!allowUnknownPropertyReads,
+							)
 						}).flat()
 						const result = Reflect.apply(raw, currentTarget, preparedArgs)
 						const returnType = validation.overload.returnType
@@ -1026,11 +1054,11 @@ function createState(cacheEntry: GuardCacheEntry): RuntimeTypeGuardState {
 				}
 				if (!resolvedProperty) {
 					if (!activeSpec.indexSignature?.valueType) return raw
-					return wrapResultIfNeeded(raw, activeSpec.indexSignature.valueType, `${path}.${prop}`, state)
+					return wrapResultIfNeeded(raw, activeSpec.indexSignature.valueType, `${path}.${prop}`, state, allowUnknownPropertyReads)
 				}
 				if (typeof raw === 'undefined') return raw
 				if (!resolvedProperty.type) return raw
-				return wrapResultIfNeeded(raw, resolvedProperty.type, `${path}.${prop}`, state)
+				return wrapResultIfNeeded(raw, resolvedProperty.type, `${path}.${prop}`, state, allowUnknownPropertyReads)
 			},
 			set(currentTarget, prop, value, receiver) {
 				if (typeof prop === 'string') {
@@ -1154,7 +1182,7 @@ export function createDeclarationRuntimeGuard(args: CreateDeclarationRuntimeGuar
 		wrap<T extends object>(value: T, options?: WrapOptions): T {
 			if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value
 			if (typeof value === 'function' && rootFunctionOverloads?.length) {
-				return state.wrapCallback(value, rootTypeNode, options?.path ?? defaultPath) as T
+				return state.wrapCallback(value, rootTypeNode, options?.path ?? defaultPath, true) as T
 			}
 			const effectiveRootTypeNode = selectRuntimeWrappableBranch(value, rootTypeNode, cacheEntry) ?? rootTypeNode
 			return state.wrap(value, effectiveRootTypeNode, options?.path ?? defaultPath) as T

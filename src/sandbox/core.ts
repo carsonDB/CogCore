@@ -11,6 +11,10 @@ export type {
 
 export type SandboxEntryPoint = string
 export type SandboxWorkerFactory = () => Worker
+export type WorkerRpcRequestOptions = {
+	signal?: AbortSignal
+	timeoutMs?: number
+}
 
 import type {
 	SandboxBuildApiGlobalsSnapshotResult,
@@ -45,17 +49,25 @@ export class WorkerRpcClient {
 	request<TResult = unknown, TPayload = unknown>(
 		type: string,
 		payload: TPayload,
-		options?: { signal?: AbortSignal },
+		options?: WorkerRpcRequestOptions,
 	): Promise<TResult> {
 		const requestId = newRequestId()
 		const worker = this.createWorker()
 
 		return new Promise<TResult>((resolve, reject) => {
 			let finished = false
+			const timeoutMs = options?.timeoutMs ?? 30_000
+			const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0
+				? setTimeout(() => {
+					cleanup()
+					reject(new Error(`Worker RPC timed out after ${timeoutMs}ms`))
+				}, timeoutMs)
+				: undefined
 
 			const cleanup = () => {
 				if (finished) return
 				finished = true
+				if (timeout) clearTimeout(timeout)
 				worker.removeEventListener('message', onMessage)
 				worker.removeEventListener('messageerror', onMessageError)
 				worker.removeEventListener('error', onError)
@@ -106,7 +118,7 @@ export class SandboxClientCore {
 		this.rpc = new WorkerRpcClient(createWorker)
 	}
 
-	exec(args: SandboxExecArgs, options?: { signal?: AbortSignal }): Promise<SandboxExecResult> {
+	exec(args: SandboxExecArgs, options?: WorkerRpcRequestOptions): Promise<SandboxExecResult> {
 		return this.rpc.request<SandboxExecResult>('exec', {
 			code: args.code,
 			globals: args.globals,
@@ -115,7 +127,7 @@ export class SandboxClientCore {
 
 	execWithBuildApi(
 		args: { code: string; entryPoint: string; buildApiPayload: unknown },
-		options?: { signal?: AbortSignal },
+		options?: WorkerRpcRequestOptions,
 	): Promise<SandboxWorkerExecWithBuildApiResult> {
 		return this.rpc.request<SandboxWorkerExecWithBuildApiResult>('exec_with_build_api', {
 			code: args.code,
@@ -126,7 +138,7 @@ export class SandboxClientCore {
 
 	getBuildApiGlobalsSnapshot(
 		args: { entryPoint: string; buildApiPayload: unknown },
-		options?: { signal?: AbortSignal },
+		options?: WorkerRpcRequestOptions,
 	): Promise<SandboxBuildApiGlobalsSnapshotResult> {
 		return this.rpc.request<SandboxBuildApiGlobalsSnapshotResult>('build_api_globals_snapshot', {
 			entryPoint: args.entryPoint,

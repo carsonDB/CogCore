@@ -131,6 +131,7 @@ export type SubAgentHelper = {
 
 export type AgentInitialContextResult = AgentInstructionContext & {
 	instruction?: string
+	replaceContext?: boolean
 }
 
 export type AgentInitialContextHookContext = {
@@ -2158,7 +2159,7 @@ export class AgentBase {
 		this.llm.close()
 	}
 
-	protected normalizeInstructionContext(instruction: string, input?: AgentInstructionInput): AgentInstructionContext | undefined {
+	protected normalizeInstructionContext(instruction: string, input?: AgentInstructionInput, options?: { warnOnLargeContext?: boolean }): AgentInstructionContext | undefined {
 		const raw = typeof input === 'string'
 			? { context: input }
 			: input
@@ -2169,7 +2170,7 @@ export class AgentBase {
 			: ''
 		const originalContextTokens = countEstimatedTokens(normalizedContext)
 		if (originalContextTokens > MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS) {
-			if (this.#debugEnabled) console.warn(`[${this.constructor.name}] Initial context exceeded ${MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS} estimated tokens. Please reduce the initial context payload.`, {
+			if (options?.warnOnLargeContext !== false && this.#debugEnabled) console.warn(`[${this.constructor.name}] Initial context exceeded ${MAX_AGENT_INSTRUCTION_CONTEXT_TOKENS} estimated tokens. Please reduce the initial context payload.`, {
 				instructionPreview: instruction.slice(0, 200),
 				originalContextTokens,
 				keptContextTokens: originalContextTokens,
@@ -2210,7 +2211,7 @@ export class AgentBase {
 		instruction: string,
 		input?: AgentInstructionInput,
 		patch?: AgentInitialContextResult,
-		options?: { patchFirst?: boolean },
+		options?: { patchFirst?: boolean; warnOnLargeContext?: boolean },
 	): AgentInstructionContext | undefined {
 		const raw = typeof input === 'string'
 			? { context: input }
@@ -2237,7 +2238,7 @@ export class AgentBase {
 			context: mergedContext || undefined,
 			images: imageParts.length > 0 ? imageParts : undefined,
 			imageDetail: raw?.imageDetail ?? patch?.imageDetail,
-		})
+		}, { warnOnLargeContext: options?.warnOnLargeContext })
 	}
 
 	protected async buildInitialInstructionContext(_instruction: string): Promise<string | undefined> {
@@ -2262,12 +2263,14 @@ export class AgentBase {
 		const imageDetail = value.imageDetail === 'high' || value.imageDetail === 'low'
 			? value.imageDetail
 			: undefined
+		const replaceContext = value.replaceContext === true
 		if (!instruction && !context && (!images || images.length === 0) && !imageDetail) return undefined
 		return {
 			instruction,
 			context,
 			images: images && images.length > 0 ? images : undefined,
 			imageDetail,
+			replaceContext,
 		}
 	}
 
@@ -2281,16 +2284,22 @@ export class AgentBase {
 	}): Promise<AgentInitialContextResult | undefined> {
 		let currentInstruction = String(input.instruction ?? '')
 		let initialContext: AgentInstructionContext | undefined
+		let replaceInputContext = false
 		let changed = false
 		const appendInitialPatch = (patch: AgentInitialContextResult) => {
 			const nextInstruction = typeof patch.instruction === 'string' && patch.instruction.trim()
 				? patch.instruction
 				: currentInstruction
-			initialContext = this.mergeInstructionContextPatch(nextInstruction, initialContext, patch, { patchFirst: false })
+			initialContext = patch.replaceContext
+				? this.normalizeInstructionContext(nextInstruction, patch)
+				: this.mergeInstructionContextPatch(nextInstruction, initialContext, patch, { patchFirst: false })
+			if (patch.replaceContext) replaceInputContext = true
 			currentInstruction = nextInstruction
 			changed = true
 		}
-		const getHookContext = () => this.mergeInstructionContextPatch(currentInstruction, input.context, initialContext)
+		const getHookContext = () => this.mergeInstructionContextPatch(currentInstruction, input.context, initialContext, {
+			warnOnLargeContext: false,
+		})
 
 		const legacyContext = await this.buildInitialInstructionContext(currentInstruction)
 		const legacyPatch = this.normalizeInitialContextResult(legacyContext)
@@ -2313,7 +2322,9 @@ export class AgentBase {
 		}
 
 		if (!changed) return undefined
-		const normalized = this.mergeInstructionContextPatch(currentInstruction, input.context, initialContext)
+		const normalized = replaceInputContext
+			? this.mergeInstructionContextPatch(currentInstruction, undefined, initialContext)
+			: this.mergeInstructionContextPatch(currentInstruction, input.context, initialContext)
 		return {
 			instruction: currentInstruction !== input.instruction ? currentInstruction : undefined,
 			context: normalized?.context,

@@ -6,6 +6,7 @@ export {
 	WorkerRpcError,
 	type SandboxEntryPoint,
 	type SandboxWorkerFactory,
+	type WorkerRpcRequestOptions,
 } from './core.js'
 export {
 	AgentIndex,

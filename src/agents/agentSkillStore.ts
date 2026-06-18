@@ -34,7 +34,7 @@ export type AgentSkillMutation =
 type NormalizedAgentSkillDraft = AgentSkillDraft
 
 const STORAGE_KEY = 'cog-core-agent-skills:v1'
-const MAX_SKILL_ITEMS = 400
+const MAX_SKILL_ITEMS = 4000
 
 let memoryItems: AgentSkillItem[] = []
 

@@ -18,6 +18,8 @@ CogCore, short for cognition + core, helps TypeScript applications add AI agents
 
 Here, **API-native** means native to your application's own API surface: the functions, schemas, and product rules that agents are allowed to use.
 
+CogCore 0.3 uses a composition-first API. Most applications can create `ChatAgent` and `WorkerAgent` instances directly, then configure them with constructor options, tools, and hooks. Class inheritance remains available for advanced reusable agent types, but it is not required for normal application integration.
+
 ## Quick Start
 
 Install:
@@ -26,10 +28,15 @@ Install:
 npm install cog-core
 ```
 
-Create a CogCore runtime, then create a chat agent and add tools from your app. Different roles can use different models, so user chat, execution, and lightweight text work can each optimize for the job:
+Create a local CogCore runtime, instantiate a chat agent, and add the context and tools supplied by your application. Different roles can use different models, so user chat, execution, and lightweight text work can each optimize for the job:
 
 ```ts
-import { ChatAgent, OpenRouterProvider, createCogCore } from 'cog-core'
+import {
+	ChatAgent,
+	OpenRouterProvider,
+	WorkerAgent,
+	createCogCore,
+} from 'cog-core'
 import { z } from 'zod'
 
 const cog = createCogCore({
@@ -49,6 +56,12 @@ const agent = new ChatAgent({
 	systemPrompt: 'You help users work with the current workspace.',
 })
 
+agent.onInitialContext(async ({ instruction, stopSignal, setToolState }) => {
+	setToolState({ forUser: 'Loading workspace context...', path: ['workspace'] })
+	const workspace = await loadWorkspaceSummary({ instruction, signal: stopSignal })
+	return { context: workspace }
+})
+
 agent.addTool({
 	name: 'search_docs',
 	description: 'Search workspace documents.',
@@ -64,6 +77,32 @@ agent.addTool({
 	},
 })
 ```
+
+`onInitialContext(...)` runs once, before the agent's first instruction. Use it for initial workspace state, selected content, or other lazily loaded context. Pass changing per-turn context to `sendUserMessage(...)` or `sendInstruction(...)`, or expose it through a tool.
+
+For a focused internal task, instantiate `WorkerAgent` directly and configure its structured return:
+
+```ts
+const worker = new WorkerAgent({
+	cog,
+	systemPrompt: 'Create a concise outline, then call return.',
+})
+
+worker.onReturn({
+	parameters: z.object({
+		title: z.string(),
+		sections: z.array(z.string()),
+	}).strict(),
+	callback: (outline) => ({
+		accepted: outline.sections.length <= 8,
+		forAI: outline,
+	}),
+})
+
+const { response } = await worker.sendInstruction('Outline the release notes.')
+```
+
+Inside a tool callback, create workers with the provided `subAgent(...)` helper so they inherit the parent session, assets, runtime, cancellation, progress, and usage tracking.
 
 For a complete walkthrough with the built-in `Chatbox`, custom chat UI integration, worker agents, API-aware code execution, and custom tools, see the [developer tutorial](docs/developer-tutorial.md).
 
@@ -134,9 +173,17 @@ You can use the same model for every role at first, but CogCore is designed to s
 
 ### Agents
 
-`ChatAgent` is the usual root agent for an application chat experience. Worker agents are smaller roles used for focused internal tasks. Built-in workers cover common needs, and application teams can add their own agents for product-specific workflows.
+`ChatAgent` is the usual root agent for an application chat experience. `WorkerAgent` instances are smaller roles used for focused internal tasks. Built-in workers cover common needs, and application teams can configure workers directly or add reusable agent subclasses for product-specific workflows.
 
 Agents can mix model roles: the root chat can reason with the `chat` model, delegated workers can run with `execute`, and supporting summarization or recall can use `text`. This lets one agent system balance rich conversation with reliable action and cheap background processing.
+
+Public composition APIs include:
+
+- Constructor options for prompts, persistence, model/runtime selection, media, search, budgets, and debugging.
+- `addTool(...)` for application capabilities.
+- `onInitialContext(...)` for one-time lazy context before the first instruction.
+- `onReturn(...)` for typed `WorkerAgent` results and acceptance checks.
+- `onUpdate(...)` and `onStream(...)` for UI integration.
 
 ### Tools
 

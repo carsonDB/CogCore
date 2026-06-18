@@ -2,9 +2,11 @@
 
 CogCore is a TypeScript runtime for building API-native agent applications. App code imports it from the published npm package, `cog-core`.
 
-This guide moves from a complete quick start to the architecture used by realistic products:
+This guide targets the CogCore 0.3 public API and moves from a complete quick start to the architecture used by realistic products:
 
-`ChatAgent` as the single user-facing agent, custom `WorkerAgent` instances for focused work, `CodeAgent` for sandboxed read/write actions, and internal `ApiAgent` calls that teach `CodeAgent` how to use host APIs exposed through `*.api.ts` entry files.
+`ChatAgent` as the single user-facing agent, configured `WorkerAgent` instances for focused work, `CodeAgent` for sandboxed read/write actions, and internal `ApiAgent` calls that teach `CodeAgent` how to use host APIs exposed through `*.api.ts` entry files.
+
+The default style is composition: instantiate agents and configure them with constructor options, `addTool(...)`, `onInitialContext(...)`, and `onReturn(...)`. Inheritance is covered later as an optional technique for applications that need reusable custom agent types or protected method overrides.
 
 ## 1. Quick Start: One Chat Agent, One Tool, One UI
 
@@ -40,6 +42,18 @@ const agent = new ChatAgent({
 	namespace: 'workspace-assistant',
 	persistence: true,
 	systemPrompt: 'You help users work with the current workspace.',
+})
+
+agent.onInitialContext(async ({ instruction, stopSignal, setToolState }) => {
+	setToolState({ forUser: 'Loading workspace context...', path: ['workspace'] })
+	const workspace = await loadWorkspaceSummary({ instruction, signal: stopSignal })
+	return {
+		context: [
+			`Workspace: ${workspace.name}`,
+			`Current project: ${workspace.projectName}`,
+			`Selected document: ${workspace.selectedDocumentTitle ?? 'none'}`,
+		].join('\n'),
+	}
 })
 
 agent.addTool({
@@ -89,6 +103,10 @@ console.log(reply.resultText)
 ```
 
 `Chatbox` is the default React chat UI. It is optional. The runtime API works without React through `onUpdate`, `onStream`, `sendUserMessage`, `stop`, and `clear`.
+
+`onInitialContext(...)` runs once, before the first instruction handled by that agent. Hooks run in registration order and can return `context`, `images`, `imageDetail`, or a replacement `instruction`. Returned context is merged with caller-provided first-turn context by default. Return `replaceContext: true` only when the hook intentionally replaces earlier context.
+
+Use initial context for workspace metadata, the initial selection, or other state that should be loaded lazily when the conversation begins. For data that changes every turn, pass context to `sendUserMessage(...)` or `sendInstruction(...)`, or expose a tool that reads current application state.
 
 ## 2. Runtime Config: Simple to Advanced
 
@@ -275,38 +293,41 @@ Use `WorkerAgent` for internal task agents. Workers are usually stateless: `pers
 A worker should call `return({ response })` when done. `sendInstruction` returns that structured response directly, so callers do not need to call `getReturnedValue()` for normal flows.
 
 ```ts
-import { WorkerAgent, type WorkerAgentConfig } from 'cog-core'
+import { WorkerAgent } from 'cog-core'
 import { z } from 'zod'
 
-class OutlineWorker extends WorkerAgent {
-	constructor(args: WorkerAgentConfig = {}) {
-		super({
-			...args,
-			persistence: false,
-			systemPrompt: 'Create concise product outlines. Always call return.',
-		})
+const outlineWorker = new WorkerAgent({
+	cog,
+	systemPrompt: 'Create concise product outlines. Always call return.',
+})
 
-		this.onReturn({
-			parameters: z.object({
-				title: z.string().min(1),
-				sections: z.array(z.object({
-					heading: z.string().min(1),
-					bullets: z.array(z.string()).min(1),
-				})).min(1),
-			}).strict(),
-			callback: (response) => ({
-				accepted: response.sections.length <= 8,
-				forUser: 'Outline returned.',
-				forAI: response,
-			}),
-		})
-	}
-}
+outlineWorker.onInitialContext(async ({ stopSignal }) => {
+	const styleGuide = await loadOutlineStyleGuide({ signal: stopSignal })
+	return { context: styleGuide }
+})
+
+outlineWorker.onReturn({
+	parameters: z.object({
+		title: z.string().min(1),
+		sections: z.array(z.object({
+			heading: z.string().min(1),
+			bullets: z.array(z.string()).min(1),
+		})).min(1),
+	}).strict(),
+	callback: (response) => ({
+		accepted: response.sections.length <= 8,
+		forUser: 'Outline returned.',
+		forAI: response,
+	}),
+})
+
+const result = await outlineWorker.sendInstruction('Draft an outline for the 0.3 release.')
+console.log(result.response)
 ```
 
 The usual hierarchy is:
 
-`ChatAgent -> custom WorkerAgent -> CodeAgent -> ApiAgent`
+`ChatAgent -> WorkerAgent -> CodeAgent -> ApiAgent`
 
 Workers can recursively call other workers when the task naturally splits into specialized stages.
 
@@ -322,7 +343,24 @@ agent.addTool({
 		topic: z.string().min(1),
 	}).strict(),
 	callback: async ({ topic }, { subAgent }) => {
-		const worker = subAgent(OutlineWorker, {})
+		const worker = subAgent(WorkerAgent, {
+			systemPrompt: 'Create concise product outlines. Always call return.',
+		})
+
+		worker.onReturn({
+			parameters: z.object({
+				title: z.string().min(1),
+				sections: z.array(z.object({
+					heading: z.string().min(1),
+					bullets: z.array(z.string()).min(1),
+				})).min(1),
+			}).strict(),
+			callback: (response) => ({
+				accepted: response.sections.length <= 8,
+				forUser: 'Outline returned.',
+				forAI: response,
+			}),
+		})
 
 		const result = await worker.sendInstruction(`Draft an outline for: ${topic}`)
 		const outline = result.response
@@ -347,7 +385,6 @@ The caller provides:
 - `api.entryPoint`: the sandbox API entry point name.
 - `api.sandbox`: the worker factory that executes generated JavaScript.
 - `api.apiSpec`: optional generated API spec loader or JSON.
-- `api.runtimeSchemas`: optional runtime schema lookup.
 - `buildApiPayload`: the product state or command payload passed to the sandbox.
 
 ```ts
@@ -357,10 +394,10 @@ const api: CodeAgentApiConfig = {
 	entryPoint: 'documents',
 	sandbox: createDocumentSandboxWorker,
 	apiSpec: () => import('./generated/api-specs/documents.json'),
-	runtimeSchemas: documentRuntimeSchemas,
 }
 
 const codeAgent = new CodeAgent({
+	cog,
 	api,
 	buildApiPayload: {
 		documentId,
@@ -421,7 +458,7 @@ const nextCode = await codeAgent.writeCode(instruction, currentCode, testCode)
 Application code usually does not do this:
 
 ```ts
-const apiAgent = await ApiAgent.create({ entryPoint: 'documents' })
+const apiAgent = await ApiAgent.create({ cog, entryPoint: 'documents' })
 ```
 
 Direct `ApiAgent` usage is still useful for debugging, documentation tools, or developer-facing API search, but it is not the normal product action path.
@@ -558,15 +595,18 @@ Review gates make agent operations safer and easier to trust. Put them at the bo
 
 Use lightweight checks for low-risk reads and stronger validation for writes, destructive actions, billing-sensitive actions, or changes that are hard for the user to spot.
 
-## 13. Advanced ChatAgent Usage
+## 13. Advanced Agent Configuration
 
-These are not separate chat-agent types. They are extra capabilities on the one user-facing `ChatAgent`.
+These are not separate chat-agent types. They are constructor options and hooks on the one user-facing `ChatAgent`.
 
 ```ts
 import { ChatAgent, LLM } from 'cog-core'
 
 const agent = new ChatAgent({
+	cog,
 	llm: new LLM('openai/gpt-5.4-mini', '', {
+		provider: cog.provider,
+		transport: cog.getRoleTransport('chat'),
 		reasoning: { enabled: true, max_tokens: 1024 },
 		max_tokens: 8192,
 	}),
@@ -599,7 +639,82 @@ if (agent.canRestoreLatestUserTurnSnapshot()) {
 
 Use `media` and `search` only when the product has a reason to expose media or web research tools. `media: true` uses the callbacks on the local `cog` passed to the agent; without those callbacks, no media tools are registered.
 
-## 14. Media Configuration
+Hooks and tools remain available with advanced configuration:
+
+```ts
+agent.onInitialContext(async ({ instruction, context, subAgent, stopSignal }) => {
+	const worker = subAgent(WorkerAgent, {
+		systemPrompt: 'Summarize project state for another agent.',
+	})
+	const summary = await worker.sendInstruction(instruction, context)
+	stopSignal.throwIfAborted?.()
+	return { context: JSON.stringify(summary.response) }
+})
+```
+
+The `subAgent` helper is available in `onInitialContext(...)` and tool callbacks. It creates a child with the parent runtime and session, and connects cancellation, progress, assets, written items, and usage aggregation.
+
+## 14. Optional Class Inheritance
+
+Direct instances and hooks are enough for most applications. Consider inheritance when an agent is a reusable product abstraction with its own public methods, when several call sites must share exactly the same setup, or when you intentionally need to override a protected lifecycle method.
+
+Keep the subclass thin: put runtime dependencies in constructor arguments, call the public composition APIs from the constructor, and expose product-level methods rather than leaking setup across the application.
+
+```ts
+import {
+	WorkerAgent,
+	type WorkerAgentConfig,
+	type WorkerAgentInstructionResult,
+} from 'cog-core'
+import { z } from 'zod'
+
+const outlineSchema = z.object({
+	title: z.string().min(1),
+	sections: z.array(z.object({
+		heading: z.string().min(1),
+		bullets: z.array(z.string()).min(1),
+	})).min(1),
+}).strict()
+
+class OutlineAgent extends WorkerAgent {
+	constructor(args: WorkerAgentConfig) {
+		super({
+			...args,
+			systemPrompt: 'Create concise product outlines. Always call return.',
+		})
+
+		this.onReturn({
+			parameters: outlineSchema,
+			callback: (response) => ({
+				accepted: response.sections.length <= 8,
+				forUser: 'Outline returned.',
+				forAI: response,
+			}),
+		})
+	}
+
+	draft(topic: string): Promise<WorkerAgentInstructionResult> {
+		return this.sendInstruction(`Draft an outline for: ${topic}`)
+	}
+}
+```
+
+Use the subclass through the same parent helper:
+
+```ts
+callback: async ({ topic }, { subAgent }) => {
+	const worker = subAgent(OutlineAgent, {})
+	const result = await worker.draft(topic)
+	return {
+		forUser: 'Drafted an outline.',
+		forAI: { outline: result.response },
+	}
+}
+```
+
+Inheritance is an extension mechanism, not a requirement. Start with `new ChatAgent(...)` and `new WorkerAgent(...)`; introduce a subclass when it removes meaningful duplication or represents a stable product concept.
+
+## 15. Media Configuration
 
 CogCore does not import product media services. Instead, the app provides optional callbacks:
 
@@ -633,7 +748,7 @@ const cog = createCogCore({
 
 Each media field is optional. `MediaAgent` registers only the tools backed by configured callbacks, so small host apps can expose image search without image generation, or generation without background removal.
 
-## 15. Minimal Testing Advice
+## 16. Minimal Testing Advice
 
 A full testing chapter is not necessary for onboarding, but agent apps should use fake providers in unit tests. Do not hit real model services from normal tests.
 

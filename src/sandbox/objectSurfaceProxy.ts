@@ -45,6 +45,9 @@ function wrapObjectSurfaceValue<T>(value: T, position: string, state: ObjectSurf
 		get(currentTarget, prop, receiver) {
 			const raw = Reflect.get(currentTarget, prop, receiver)
 			if (typeof prop !== 'string') return raw
+			if (!Object.prototype.hasOwnProperty.call(currentTarget, prop) && shouldAllowUnknownPropertyRead(currentTarget, prop)) {
+				return raw
+			}
 			if (!Reflect.has(currentTarget, prop) && !shouldAllowUnknownPropertyRead(currentTarget, prop)) {
 				throw unknownPropertyError(position, prop, currentTarget)
 			}

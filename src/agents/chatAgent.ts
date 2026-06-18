@@ -173,7 +173,6 @@ export class ChatAgent extends AgentBase {
 	#lastTurnStats: LLMStats = zeroStats()
 	#turnStartedAt?: number
 	#lastTurnExecutionTimeMs = 0
-	#hydratedMessageCount = 0
 	#versionSnapshotsByTurnId = new Map<string, unknown>()
 
 	constructor(args: ChatAgentConfig) {
@@ -200,12 +199,12 @@ export class ChatAgent extends AgentBase {
 		}
 		registerRecallTool(this)
 		this.onInitialContext(async ({ instruction, context, subAgent, setToolState }) => {
-			const normalizedContext = this.normalizeInstructionContext(instruction, context)
+			const normalizedContext = this.normalizeInstructionContext(instruction, context, { warnOnLargeContext: false })
 			const recallNotes = await this.#buildInitialRecallNotes(instruction, normalizedContext?.context, this.messages, {
 				subAgent,
 				setToolState,
 			})
-			return recallNotes ? { context: mergeRecallContext(undefined, recallNotes) } : undefined
+			return recallNotes ? { context: mergeRecallContext(undefined, recallNotes), replaceContext: true } : undefined
 		})
 		const loaded = this.backend.loadMessages()
 		if (loaded.length > 0) {
@@ -248,15 +247,12 @@ export class ChatAgent extends AgentBase {
 		historyMessages: ChatMessage[] = this.messages,
 		helpers?: Pick<AgentInitialContextHookContext, 'subAgent' | 'setToolState'>,
 	): Promise<string | undefined> {
-		const recallMessages = this.#hydratedMessageCount > 0
-			? historyMessages.slice(this.#hydratedMessageCount)
-			: historyMessages
-		const priorHistory = getPriorHistoryMessages(recallMessages)
+		const priorHistory = getPriorHistoryMessages(historyMessages)
 		if (priorHistory.length === 0) return undefined
 
-			try {
+		try {
 			const setToolState = helpers?.setToolState ?? ((state) => this.setToolState(state))
-				setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
+			setToolState({ forUser: 'Reaching back into prior conversation...', path: ['recallAgent'] })
 			const recallAgent = helpers?.subAgent
 				? helpers.subAgent(RecallAgent, { historyMessages: priorHistory })
 				: new RecallAgent({
@@ -409,11 +405,6 @@ export class ChatAgent extends AgentBase {
 	}
 
 	override setMessages(next: ChatMessage[], options?: { syncLLM?: boolean; hydrating?: boolean }) {
-		if (options?.hydrating) {
-			this.#hydratedMessageCount = next.length
-		} else if (next.length < this.#hydratedMessageCount) {
-			this.#hydratedMessageCount = next.length
-		}
 		this.backend.saveMessages(next)
 		this.#cleanupVersionSnapshots(next)
 		super.setMessages(next, options)
@@ -523,7 +514,7 @@ export class ChatAgent extends AgentBase {
 		this.state.status = 'request'
 		this.state.streamText = ''
 		this.state.streamReasoningChars = 0
-		const normalizedContext = this.normalizeInstructionContext(instruction, extra)
+		const normalizedContext = this.normalizeInstructionContext(instruction, extra, { warnOnLargeContext: false })
 		const pendingMessage: UserMessage = {
 			role: 'user',
 			instruction,
