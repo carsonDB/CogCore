@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
@@ -97,14 +98,14 @@ function createTestCog(provider: Provider = new TestProvider()): CogCore {
 }
 
 describe('ChatAgent.addTool', () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		vi.clearAllMocks()
-		clearAgentSkillStore()
+		await clearAgentSkillStore()
 	})
 
-	afterEach(() => {
+	afterEach(async () => {
 		cogCore.reset()
-		clearAgentSkillStore()
+		await clearAgentSkillStore()
 		vi.unstubAllGlobals()
 	})
 

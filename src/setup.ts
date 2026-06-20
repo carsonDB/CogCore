@@ -27,6 +27,7 @@ import {
 	normalizeEmbeddingConfig,
 	type CogCoreEmbeddingConfig,
 } from './agents/embeddingConfig.js'
+import type { CogCoreSkillConfig } from './agents/agentSkillStore.js'
 
 export type CogCoreRoleLLMInput = MODEL_NAME | (AgentRoleModelInput & {
 	transport?: CogCoreLLMTransportInput
@@ -48,6 +49,7 @@ export type CogCoreConfig = {
 	apiSpecs?: Record<string, ApiSpecLoader | undefined>
 	media?: CogCoreMediaConfig
 	embedding?: CogCoreEmbeddingConfig
+	skills?: CogCoreSkillConfig
 }
 
 export type CogCoreSnapshot = {
@@ -56,6 +58,7 @@ export type CogCoreSnapshot = {
 	provider: Provider
 	media?: CogCoreMediaConfig
 	embedding?: CogCoreEmbeddingConfig
+	skills?: CogCoreSkillConfig
 }
 
 export type CogCore = {
@@ -63,6 +66,7 @@ export type CogCore = {
 	readonly provider: Provider
 	readonly media?: CogCoreMediaConfig
 	readonly embedding?: CogCoreEmbeddingConfig
+	readonly skills?: CogCoreSkillConfig
 	llm(role: AgentModelRole, options?: { systemPrompt?: string }): LLM
 	getRole(role: AgentModelRole): AgentRoleModelConfig
 	getRoleTransport(role: AgentModelRole): LLMTransportConfig | undefined
@@ -83,6 +87,7 @@ class LocalCogCore implements CogCore {
 	readonly #provider: Provider
 	readonly #media?: CogCoreMediaConfig
 	readonly #embedding?: CogCoreEmbeddingConfig
+	readonly #skills?: CogCoreSkillConfig
 
 	constructor(config: CogCoreConfig) {
 		this.#provider = config.llm.provider ?? new OpenRouterProvider()
@@ -92,6 +97,7 @@ class LocalCogCore implements CogCore {
 		if (config.apiSpecs) configureApiSpecLoaders(config.apiSpecs)
 		this.#media = config.media
 		this.#embedding = normalizeEmbeddingConfig(config.embedding)
+		this.#skills = config.skills
 	}
 
 	get snapshot(): CogCoreSnapshot {
@@ -105,6 +111,7 @@ class LocalCogCore implements CogCore {
 			provider: this.#provider,
 			media: this.#media,
 			embedding: this.#embedding,
+			skills: this.#skills,
 		}
 	}
 
@@ -118,6 +125,10 @@ class LocalCogCore implements CogCore {
 
 	get embedding(): CogCoreEmbeddingConfig | undefined {
 		return this.#embedding
+	}
+
+	get skills(): CogCoreSkillConfig | undefined {
+		return this.#skills
 	}
 
 	getRole(role: AgentModelRole): AgentRoleModelConfig {

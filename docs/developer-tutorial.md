@@ -191,6 +191,58 @@ Provider support currently centers on `OpenRouterProvider`, direct OpenRouter re
 
 Agent constructors accept a local `cog` runtime and an optional `LLM` instance through `llm`. In the common path, pass `cog` and omit `llm`: `ChatAgent` uses the runtime `chat` role, `WorkerAgent` and `CodeAgent` use `execute`, and internal text helpers use `text`. Pass `new LLM(model, systemPrompt, options)` only when a host needs a bespoke instance.
 
+### Optional: Bootstrap learned skills
+
+Browser applications can persist learned agent skills in IndexedDB and optionally provide an app-owned seed dataset. This is useful when a new installation should begin with reusable product knowledge instead of an empty skill store.
+
+```ts
+const cog = createCogCore({
+	llm: {
+		transport: { baseUrl: '/ai' },
+		roles,
+	},
+	embedding: {
+		baseUrl: '/ai',
+		provider: 'openrouter',
+		model: 'openai/text-embedding-3-small',
+	},
+	skills: {
+		maxItems: 10_000,
+		seed: {
+			load: async () => {
+				const response = await fetch('/assets/skills.json')
+				if (!response.ok) throw new Error(`Failed to load initial skills: ${response.status}`)
+				return await response.json()
+			},
+		},
+	},
+})
+```
+
+The seed file is versioned at the dataset level while each skill keeps the normal minimal record format:
+
+```json
+{
+	"version": 1,
+	"items": [
+		{
+			"id": "code-agent\nworkspace\nwrite\nupdate title",
+			"agentType": "code-agent",
+			"entryPoint": "workspace",
+			"mode": "write",
+			"query": "update title",
+			"skill": "Use document.title instead of replacing the whole document.",
+			"createdAt": 1781798400000,
+			"updatedAt": 1781798400000
+		}
+	]
+}
+```
+
+CogCore initializes the IndexedDB skill store when it is empty or when the stored seed version differs from the loaded seed version. A version change replaces the skill store with the latest seed, after which seeded entries behave exactly like normally learned skills.
+
+Skill lookup uses staged retrieval: exact matching first, cached fuzzy matching second, and semantic retrieval only as a fallback. Semantic vectors are stored in a generalized local embedding cache. The cache has one model label; changing the embedding model clears the cache automatically and rebuilds entries as needed.
+
 ## 3. ChatAgent: The Single User-Facing Agent
 
 A product should normally have one `ChatAgent` for one visible assistant conversation. This is the stateful entry agent: it owns user-visible history, chat UI state, recall, persistence, assets, and top-level orchestration.

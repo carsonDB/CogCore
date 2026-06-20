@@ -600,7 +600,7 @@ export class CodeAgent extends WorkerAgent {
 				evidenceKind: this.isSuccessfulSkillRun(response) ? 'successful-run' : 'failed-run',
 			})
 			if (mutations.length > 0) {
-				await applyAgentSkillMutations({ mutations })
+				await applyAgentSkillMutations({ mutations, cog: this.cog })
 			}
 		} catch (error) {
 			if (this.debugEnabled) console.warn('[CodeAgent] Failed to persist distilled skill mutations.', {

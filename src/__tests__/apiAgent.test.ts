@@ -1,4 +1,5 @@
-﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { APIGraphNode } from '../agents/API.js'
 import { Retrieval } from '../agents/retrieval.js'
@@ -13,8 +14,8 @@ import { API_GRAPH_NODE_TOKEN_LIMIT, measureGraphNodePayloadTokens } from '../ag
 
 let testCog: CogCore
 
-beforeEach(() => {
-    clearAgentSkillStore()
+beforeEach(async () => {
+    await clearAgentSkillStore()
     testCog = createCogCore({
         llm: {
             transport: { baseUrl: 'https://example.test/ai' },
@@ -336,7 +337,7 @@ describe('ApiAgent retrieval tools', () => {
             }],
         })
 
-        const items = listAgentSkillItems()
+        const items = await listAgentSkillItems()
         expect(items).toHaveLength(1)
         expect(items[0]).toMatchObject({
             agentType: 'api-agent',

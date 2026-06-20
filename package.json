@@ -208,7 +208,12 @@
       "types": "./dist/validation/index.d.ts",
       "import": "./dist/validation/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./embeddingCache": {
+      "source": "./src/agents/embeddingCache.ts",
+      "types": "./dist/agents/embeddingCache.d.ts",
+      "import": "./dist/agents/embeddingCache.js"
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.json --noEmit",
@@ -259,6 +264,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "2.1.9",
+    "fake-indexeddb": "^6.2.5",
     "fast-check": "4.3.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",

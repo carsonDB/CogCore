@@ -1,4 +1,5 @@
-﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
 	apiAgentCreateMock,
@@ -80,8 +81,8 @@ async function invokeTool(agent: CodeAgent, name: string, args: Record<string, u
 	}
 }
 
-beforeEach(() => {
-	clearAgentSkillStore()
+beforeEach(async () => {
+	await clearAgentSkillStore()
 	apiAgentCreateMock.mockReset()
 	apiAgentSendInstructionMock.mockReset()
 	apiAgentClearMock.mockReset()
