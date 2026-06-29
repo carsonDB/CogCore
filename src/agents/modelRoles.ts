@@ -1,8 +1,10 @@
 import type { LLMProviderName, LLMTransportConfig, MODEL_NAME } from './llm.js'
 
-export const AGENT_MODEL_ROLE_ORDER = ['chat', 'execute', 'text'] as const
+export const AGENT_MODEL_ROLE_ORDER = ['chat', 'worker', 'code', 'text'] as const
 
-export type AgentModelRole = typeof AGENT_MODEL_ROLE_ORDER[number]
+export type BuiltInAgentModelRole = typeof AGENT_MODEL_ROLE_ORDER[number]
+export type AgentModelRole = BuiltInAgentModelRole | (string & {})
+export type AgentModelRoleFallback = AgentModelRole | readonly AgentModelRole[]
 
 export type AgentModelRoleDefinition = {
 	role: AgentModelRole
@@ -18,26 +20,38 @@ export type AgentRoleModelConfig = AgentModelRoleDefinition & {
 export type AgentRoleModelInput = {
 	provider?: LLMProviderName
 	model: MODEL_NAME
+	label?: string
+	description?: string
 }
 
-export type AgentRoleModelConfigMap = Record<AgentModelRole, AgentRoleModelConfig>
-export type AgentRoleModelInputMap = Record<AgentModelRole, AgentRoleModelInput>
+export type AgentRoleModelConfigMap = {
+	chat: AgentRoleModelConfig
+} & Partial<Record<AgentModelRole, AgentRoleModelConfig>>
 
-export const AGENT_MODEL_ROLE_DEFINITIONS: Record<AgentModelRole, AgentModelRoleDefinition> = {
+export type AgentRoleModelInputMap = {
+	chat: AgentRoleModelInput
+} & Partial<Record<AgentModelRole, AgentRoleModelInput>>
+
+export const AGENT_MODEL_ROLE_DEFINITIONS: Record<BuiltInAgentModelRole, AgentModelRoleDefinition> = {
 	chat: {
 		role: 'chat',
 		label: 'Chat',
-		description: 'Smart premium model for user chat, intent understanding, planning, and top-level coordination.',
+		description: 'User-facing conversation, intent understanding, planning, and top-level coordination.',
 	},
-	execute: {
-		role: 'execute',
-		label: 'Executor',
-		description: 'Balanced model for accurate and efficient execution. Must support multimodal inputs for image-aware agent work.',
+	worker: {
+		role: 'worker',
+		label: 'Worker',
+		description: 'General delegated agent work when no more specialized model role is configured.',
+	},
+	code: {
+		role: 'code',
+		label: 'Code',
+		description: 'Code generation, API-aware automation, and other implementation-heavy agent work.',
 	},
 	text: {
 		role: 'text',
 		label: 'Text',
-		description: 'Fast low-cost model for text processing such as retrieval, summarization, and distillation.',
+		description: 'Fast text processing such as retrieval, summarization, recall, and distillation.',
 	},
 }
 
@@ -49,24 +63,46 @@ function requireRoleProvider(role: AgentModelRole, provider: LLMProviderName | u
 	return normalized
 }
 
-export function normalizeAgentRoleModelConfigs(configs: AgentRoleModelInputMap): AgentRoleModelConfigMap {
+function normalizeRoleDefinition(role: AgentModelRole, input: AgentRoleModelInput): AgentModelRoleDefinition {
+	const builtIn = AGENT_MODEL_ROLE_DEFINITIONS[role as BuiltInAgentModelRole]
 	return {
-		chat: {
-			...AGENT_MODEL_ROLE_DEFINITIONS.chat,
-			provider: requireRoleProvider('chat', configs.chat.provider),
-			model: configs.chat.model,
-		},
-		execute: {
-			...AGENT_MODEL_ROLE_DEFINITIONS.execute,
-			provider: requireRoleProvider('execute', configs.execute.provider),
-			model: configs.execute.model,
-		},
-		text: {
-			...AGENT_MODEL_ROLE_DEFINITIONS.text,
-			provider: requireRoleProvider('text', configs.text.provider),
-			model: configs.text.model,
-		},
+		role,
+		label: String(input.label ?? builtIn?.label ?? role).trim() || role,
+		description: String(input.description ?? builtIn?.description ?? `Application-defined model role "${role}".`).trim(),
 	}
+}
+
+export function normalizeAgentRoleModelConfigs(configs: AgentRoleModelInputMap): AgentRoleModelConfigMap {
+	if (!configs?.chat) {
+		throw new Error('CogCore requires the "chat" LLM role.')
+	}
+	const normalized: Partial<Record<AgentModelRole, AgentRoleModelConfig>> = {}
+	for (const [rawRole, input] of Object.entries(configs)) {
+		const role = String(rawRole ?? '').trim()
+		if (!role || !input) continue
+		normalized[role] = {
+			...normalizeRoleDefinition(role, input),
+			provider: requireRoleProvider(role, input.provider),
+			model: input.model,
+		}
+	}
+	return normalized as AgentRoleModelConfigMap
+}
+
+export function normalizeAgentModelRoleFallbacks(fallbacks: AgentModelRoleFallback): AgentModelRole[] {
+	const values = Array.isArray(fallbacks) ? fallbacks : [fallbacks]
+	const seen = new Set<string>()
+	const normalized: AgentModelRole[] = []
+	for (const value of values) {
+		const role = String(value ?? '').trim()
+		if (!role || seen.has(role)) continue
+		seen.add(role)
+		normalized.push(role)
+	}
+	if (normalized.length === 0) {
+		throw new Error('At least one model role is required.')
+	}
+	return normalized
 }
 
 export function configureAgentRoleModels(configs: AgentRoleModelInputMap): AgentRoleModelConfigMap {
@@ -94,7 +130,9 @@ export function getConfiguredAgentRoleModels(): AgentRoleModelConfigMap {
 }
 
 export function getAgentRoleModel(role: AgentModelRole): MODEL_NAME {
-	return getConfiguredAgentRoleModels()[role].model
+	const config = getConfiguredAgentRoleModels()[role]
+	if (!config) throw new Error(`Agent role "${role}" is not configured.`)
+	return config.model
 }
 
 export function getAgentRoleTransport(role: AgentModelRole): LLMTransportConfig | undefined {
@@ -102,7 +140,7 @@ export function getAgentRoleTransport(role: AgentModelRole): LLMTransportConfig 
 	return undefined
 }
 
-export function isAgentModelRole(value: unknown): value is AgentModelRole {
+export function isAgentModelRole(value: unknown): value is BuiltInAgentModelRole {
 	return typeof value === 'string' && (AGENT_MODEL_ROLE_ORDER as readonly string[]).includes(value)
 }
 
@@ -115,6 +153,7 @@ export function buildAgentRoleTransport(args: {
 	const config = args.modelConfigs
 		? normalizeAgentRoleModelConfigs(args.modelConfigs)[args.role]
 		: getConfiguredAgentRoleModels()[args.role]
+	if (!config) throw new Error(`Agent role "${args.role}" is not configured.`)
 	const metadata = {
 		provider: config.provider,
 		model: config.model,
@@ -133,4 +172,3 @@ export function buildAgentRoleTransport(args: {
 		metadata,
 	}
 }
-

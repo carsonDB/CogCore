@@ -11,7 +11,7 @@ import { type AgentAssetStore, type AgentSession, type SubAgentHelper } from './
 import type { CogCore } from '../setup.js'
 import { ApiAgent, type ApiAgentExtendGraph } from './apiAgent.js'
 import type { AgentBudgetDecision } from './agentBudget.js'
-import { applyAgentSkillMutations } from './agentSkillStore.js'
+import { applyAgentSkillMutations, type AgentSkillItem } from './agentSkillStore.js'
 import type { ApiSpecJson, ApiSpecLoader } from './apiSpecRegistry.js'
 import {
 	buildCodeAgentVerificationSummary,
@@ -169,7 +169,7 @@ function buildExecutionErrorMessage(args: {
 	}
 	const location = errorReport.location
 	const locationText = location
-		? `${location.fileName ? location.fileName.replace(/sandbox-user-code\.js/g, 'code') : 'code'}:${location.line}${typeof location.column === 'number' ? `:${location.column}` : ''}`
+		? `${location.fileName ? location.fileName.replace(/sandbox-user-code\.js/g, 'code') : 'code'}[${location.lineIndex}]${typeof location.columnIndex === 'number' ? `[${location.columnIndex}]` : ''}`
 		: errorReport.phase
 	const lines = [
 		`Sandbox execution failed for ${args.entryPoint}.`,
@@ -182,6 +182,11 @@ function buildExecutionErrorMessage(args: {
 	}
 	return lines.join('\n')
 }
+
+function isSandboxSetupFailure(error?: SandboxWorkerExecutionErrorDetails): boolean {
+	return error?.phase === 'load_entry_module' || error?.phase === 'build_api'
+}
+
 export class CodeAgentExecutionError extends Error {
 	readonly diagnostics?: {
 		entryPoint: string
@@ -208,6 +213,7 @@ export class CodeAgent extends WorkerAgent {
 	private runMode: CodeAgentRunMode = 'write'
 	private operationMode: CodeAgentRunMode = 'write'
 	private currentInstruction = ''
+	private loadedSkillItems: AgentSkillItem[] = []
 
 	constructor(args: CodeAgentConfig) {
 		const systemPrompt = [
@@ -225,7 +231,7 @@ export class CodeAgent extends WorkerAgent {
 		}
 
 		super({
-			llm: args.llm,
+			llm: args.llm ?? args.cog?.resolveLLM(['code', 'worker', 'chat']),
 			cog: args.cog,
 			session: args.session,
 			systemPrompt,
@@ -363,6 +369,7 @@ export class CodeAgent extends WorkerAgent {
 			description: [
 				'Patch the current code using one or more contextual unified diff hunk strings.',
 				'Each hunk must start with @@ and use exact unified-diff body lines prefixed by space, +, -, or \\.',
+				'Example: "@@\\n const value = 1;\\n-console.log(value)\\n+console.log(value + 1)". Copy context and removed lines exactly from read_code_file.',
 			].join('\n'),
 			parameters: z.object({
 				hunks: z.array(z.string().min(1, 'Each hunk must be non-empty')).min(1, 'Provide at least one hunk'),
@@ -382,9 +389,10 @@ export class CodeAgent extends WorkerAgent {
 						parsedHunks = splitContextHunks(rawHunk)
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error)
-						throw new Error(`edit_code rejected hunk group ${index + 1}/${hunks.length}. ${message}`)
+						throw new Error(`edit_code rejected hunk group index ${index} of ${hunks.length}. ${message}`)
 					}
 					for (const parsedHunk of parsedHunks) {
+						const hunkIndex = appliedHunks
 						try {
 							updatedCode = applyContextHunkByContent({
 								original: updatedCode,
@@ -393,7 +401,7 @@ export class CodeAgent extends WorkerAgent {
 							appliedHunks += 1
 						} catch (error) {
 							const message = error instanceof Error ? error.message : String(error)
-							throw new Error(`edit_code failed at hunk ${appliedHunks + 1}. ${message} Read the current code and regenerate hunks from fresh code.`)
+							throw new Error(`edit_code failed at hunk index ${hunkIndex}. ${message} Read the current code and regenerate hunks from fresh code.`)
 						}
 					}
 				}
@@ -479,6 +487,10 @@ export class CodeAgent extends WorkerAgent {
 					forUser: `Code lines ${start + 1}-${end + 1} loaded (1-based).`,
 					forAI: {
 						code: selectedCode,
+						range: {
+							startLineIndex: start,
+							endLineIndex: end,
+						},
 						state: {
 							...snapshot.state,
 						},
@@ -569,13 +581,15 @@ export class CodeAgent extends WorkerAgent {
 					llm: this.cog ? undefined : new LLM(this.llm.model, '', { transport: this.llm.transportConfig }),
 				})
 				: this.createSkillAgent()
-			return await skillAgent.load({
+			const context = await skillAgent.load({
 				instruction: normalizedInstruction,
 				entryPoint: this.api.entryPoint,
 				preferredAgentType: 'code-agent',
 				mode: this.operationMode,
 				limit: 4,
 			})
+			this.loadedSkillItems = skillAgent.getLoadedItems()
+			return context
 		} catch (error) {
 			if (this.debugEnabled) console.warn('[CodeAgent] Failed to load learned skills.', {
 				entryPoint: this.api.entryPoint,
@@ -598,6 +612,7 @@ export class CodeAgent extends WorkerAgent {
 				messages: this.messages,
 				finalResponse: response,
 				evidenceKind: this.isSuccessfulSkillRun(response) ? 'successful-run' : 'failed-run',
+				relatedSkills: this.loadedSkillItems.map(({ query, skill }) => ({ query, skill })),
 			})
 			if (mutations.length > 0) {
 				await applyAgentSkillMutations({ mutations, cog: this.cog })
@@ -639,6 +654,9 @@ export class CodeAgent extends WorkerAgent {
 			await this.assertSourceForTool(code, sourceName, options)
 			return undefined
 		} catch (error) {
+			if (error instanceof CodeAgentExecutionError && isSandboxSetupFailure(error.diagnostics?.error)) {
+				throw error
+			}
 			return buildCodeAgentVerificationSummary({
 				stage: 'preflight',
 				success: false,
@@ -783,7 +801,6 @@ export class CodeAgent extends WorkerAgent {
 			'This agent writes JavaScript only. Call write_code with exactly: { code: string }.',
 			'Do not call JSON.stringify. It is disabled in the sandbox because guarded runtime proxies may expose only a declared API surface.',
 			'Use loaded learned skills first when they directly match the task.',
-			'Do not guess APIs or schema fields. If learned skills and current context are insufficient, use explore_api before editing code.',
 		)
 		return lines.join('\n')
 	}
@@ -937,6 +954,7 @@ export class CodeAgent extends WorkerAgent {
 		this.runMode = args?.runMode ?? 'write'
 		this.operationMode = args?.operationMode ?? this.runMode
 		this.currentInstruction = ''
+		this.loadedSkillItems = []
 		this.clearReturnedValue()
 	}
 

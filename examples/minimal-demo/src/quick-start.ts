@@ -79,8 +79,7 @@ const cog = createCogCore({
 		provider: new DemoProvider(),
 		roles: {
 			chat: { provider: 'demo', model: 'demo-model' },
-			execute: { provider: 'demo', model: 'demo-model' },
-			text: { provider: 'demo', model: 'demo-model' },
+			worker: { provider: 'demo', model: 'demo-model' },
 		},
 	},
 })

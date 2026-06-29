@@ -21,7 +21,7 @@ beforeEach(async () => {
             transport: { baseUrl: 'https://example.test/ai' },
             roles: {
                 chat: { provider: 'openrouter', model: 'openai/gpt-5.4' },
-                execute: { provider: 'openrouter', model: 'google/gemini-3-flash-preview' },
+                worker: { provider: 'openrouter', model: 'google/gemini-3-flash-preview' },
                 text: { provider: 'openrouter', model: 'openai/gpt-5.4' },
             },
         },

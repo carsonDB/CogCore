@@ -26,6 +26,7 @@ import { addAgentSkillItems, clearAgentSkillStore } from '../agents/agentSkillSt
 import { AgentBase } from '../agents/agent.js'
 import { LLM } from '../agents/llm.js'
 import { SkillAgent } from '../agents/skillAgent.js'
+import { createCogCore } from '../setup.js'
 
 function createCodeAgent(overrides: Record<string, unknown> = {}): CodeAgent {
 	const {
@@ -115,6 +116,40 @@ function getSummaryEnvelope(forAI: unknown) {
 }
 
 describe('CodeAgent tools', () => {
+	it('prefers code, then worker, then required chat', () => {
+		const api = {
+			entryPoint: 'compileTestAgent',
+			sandbox: vi.fn(() => {
+				throw new Error('Sandbox should not be called while resolving model roles')
+			}) as any,
+		}
+		const specialized = new CodeAgent({
+			cog: createCogCore({
+				llm: {
+					roles: {
+						chat: { provider: 'openrouter', model: 'chat-model' },
+						worker: { provider: 'openrouter', model: 'worker-model' },
+						code: { provider: 'openrouter', model: 'code-model' },
+					},
+				},
+			}),
+			api,
+		})
+		const fallback = new CodeAgent({
+			cog: createCogCore({
+				llm: {
+					roles: {
+						chat: { provider: 'openrouter', model: 'chat-model' },
+					},
+				},
+			}),
+			api,
+		})
+
+		expect(specialized.llm.model).toBe('code-model')
+		expect(fallback.llm.model).toBe('chat-model')
+	})
+
 	it('registers the new tool contract and not the legacy tool names', () => {
 		const agent = createCodeAgent()
 		const toolNames = agent.llm.tools.map((tool) => tool.name)
@@ -135,6 +170,9 @@ describe('CodeAgent tools', () => {
 		expect(agent.llm.systemPrompt).toContain('Do not use top-level await/async. No imports are allowed.')
 		expect(agent.llm.systemPrompt).toContain('When sandbox verification fails, prefer read_code_file on the smallest failing range and use edit_code for local repairs instead of rewriting the full file.')
 		expect(agent.llm.systemPrompt).toContain('Do not guess APIs, field names, or runtime schemas.')
+		expect(agent.llm.tools.find((tool) => tool.name === 'explore_api')?.description).toContain(
+			'when learned skills and current context are not enough',
+		)
 	})
 
 	it('writes a complete code file from tool arguments', async () => {
@@ -208,6 +246,19 @@ describe('CodeAgent tools', () => {
 		})
 	})
 
+	it('reports failed hunk anchors with zero-based source indices and repair format', async () => {
+		const agent = createCodeAgent()
+		await invokeTool(agent, 'write_code', {
+			code: ['const value = 1;', 'console.log(value)'].join('\n'),
+		})
+
+		await expect(invokeTool(agent, 'edit_code', {
+			hunks: ['@@\n const missing = true;\n-console.log(value)\n+console.log(value + 1)'],
+		})).rejects.toThrow(
+			/source line index 0 \(0-based\).*Hunk repair: copy the current source line exactly.*Format example:/,
+		)
+	})
+
 	it('rejects JS-incompatible type annotation syntax during sandbox preflight', async () => {
 		const agent = createCodeAgent()
 		vi.spyOn((agent as any).sandboxClient, 'execWithBuildApi').mockResolvedValue({
@@ -220,9 +271,9 @@ describe('CodeAgent tools', () => {
 				errorFingerprint: 'syntaxerror',
 				location: {
 					fileName: 'sandbox-user-code.js',
-					line: 1,
-					column: 13,
-					excerpt: ['> 1| const result: number = 1'],
+					lineIndex: 0,
+					columnIndex: 12,
+					excerpt: ['> 0| const result: number = 1'],
 				},
 			},
 		} as any)
@@ -285,6 +336,24 @@ describe('CodeAgent tools', () => {
 
 		const readEnvelope = await invokeTool(agent, 'read_code_file')
 		expect(getSummaryEnvelope(readEnvelope.forAI)).toMatchObject({ code })
+	})
+
+	it('rejects host API setup failures instead of treating them as authored-code verification failures', async () => {
+		const agent = createCodeAgent()
+		vi.spyOn((agent as any).sandboxClient, 'execWithBuildApi').mockResolvedValueOnce({
+			value: undefined,
+			logs: [],
+			error: {
+				name: 'ReferenceError',
+				message: 'DOMParser is not defined',
+				phase: 'build_api',
+				errorFingerprint: 'build_api|referenceerror|domparser is not defined',
+			},
+		} as any)
+
+		await expect(invokeTool(agent, 'write_code', {
+			code: 'const report = svg.getDocument()',
+		})).rejects.toThrow(/Phase: build_api[\s\S]*DOMParser is not defined/)
 	})
 
 	it('accepts plain JavaScript during sandbox preflight', async () => {
@@ -438,9 +507,9 @@ describe('CodeAgent tools', () => {
 					errorFingerprint: 'invalid-params',
 					location: {
 						fileName: 'sandbox-user-code.js',
-						line: 3,
-						column: 9,
-						excerpt: ['  2| export default definePlugin3d({', '> 3|   description: "Plugin test",'],
+						lineIndex: 2,
+						columnIndex: 8,
+						excerpt: ['  1| export default definePlugin3d({', '> 2|   description: "Plugin test",'],
 					},
 				},
 			}
@@ -454,10 +523,10 @@ describe('CodeAgent tools', () => {
 		expect((getSummaryEnvelope(envelope.forAI) as any).test).toMatchObject({
 			enabled: true,
 			success: false,
-			error: expect.stringContaining('Location: code:3:9'),
+			error: expect.stringContaining('Location: code[2][8]'),
 			errorReport: {
 				phase: 'execute_user_code',
-				location: expect.objectContaining({ line: 3, column: 9 }),
+				location: expect.objectContaining({ lineIndex: 2, columnIndex: 8 }),
 			},
 		})
 		expect((getSummaryEnvelope(envelope.forAI) as any).test.result).toBeUndefined()
@@ -620,8 +689,8 @@ describe('CodeAgent tools', () => {
 				errorFingerprint: 'fingerprint',
 				location: {
 					fileName: 'sandbox-user-code.js',
-					line: 3,
-					column: 1,
+					lineIndex: 2,
+					columnIndex: 0,
 				},
 			},
 		})
@@ -636,7 +705,7 @@ describe('CodeAgent tools', () => {
 					error: {
 						location: {
 							fileName: 'sandbox-user-code.js',
-							line: 3,
+							lineIndex: 2,
 						},
 					},
 				},
@@ -667,6 +736,45 @@ describe('CodeAgent API queries and initial prompt', () => {
 		expect(tool).toBeDefined()
 		expect(() => tool!.parameters.parse({ queries: ['frame title color', 'text style'] })).not.toThrow()
 		expect(() => tool!.parameters.parse({ query: 'frame title color' })).toThrow()
+	})
+
+	it('selects candidates by exact stored query and keeps internal keys out of context', async () => {
+		const queries = Array.from({ length: 6 }, (_, index) => `Inspect slide object ${index + 1} 3D formatting`)
+		await addAgentSkillItems({
+			items: queries.map((query, index) => ({
+				agentType: 'code-agent',
+				entryPoint: 'compileTestAgent',
+				mode: 'read',
+				query,
+				skill: `Read exact 3D fields for object ${index + 1}.`,
+			})),
+		})
+		const agent = new SkillAgent({
+			llm: new LLM('openai/gpt-5.4-mini', '', {
+				transport: { baseUrl: 'https://example.test' },
+			}),
+		})
+		vi.spyOn(agent, 'sendInstruction').mockImplementation(async function () {
+			const candidates = await (this as any).searchSkillQueries(queries)
+			this.setReturnedValue({
+				queries: candidates.map((item: { query: string }) => item.query),
+			})
+			return { resultText: '' } as any
+		})
+
+		const context = await agent.load({
+			instruction: 'Inspect slide objects and their 3D formatting.',
+			entryPoint: 'compileTestAgent',
+			preferredAgentType: 'code-agent',
+			mode: 'read',
+			limit: 4,
+		})
+
+		const loaded = agent.getLoadedItems()
+		expect(loaded).toHaveLength(4)
+		expect(loaded.every((item) => item.id.includes('\n'))).toBe(true)
+		expect(context).toContain(`"query":${JSON.stringify(loaded[0]!.query)}`)
+		expect(context).not.toContain(loaded[0]!.id)
 	})
 
 	it('asks one focused API question through the singular question contract', async () => {
@@ -754,8 +862,10 @@ describe('CodeAgent API queries and initial prompt', () => {
 				return context.includes('Current code snapshot:')
 			}) ?? []
 			const initialContext = String((initialMessage as { context?: unknown })?.context ?? '')
-			expect(initialContext).toContain('Learned shortcuts from successful prior runs.')
+			expect(initialContext).toContain('Canonical learned skills selected for this request.')
+			expect(initialContext).toContain('"query":"Update the frame title color for the current scene"')
 			expect(initialContext).toContain('Update the title style through the frame title object instead of guessing sibling fields.')
+			expect(initialContext).not.toContain('api-agent\\ncompiletestagent\\nwrite')
 		} finally {
 			nextMessageSpy.mockRestore()
 		}
@@ -786,7 +896,7 @@ describe('CodeAgent API queries and initial prompt', () => {
 				return context.includes('Current code snapshot:')
 			}) ?? []
 			const initialContext = String((initialMessage as { context?: unknown })?.context ?? '')
-			expect(initialContext).not.toContain('Learned shortcuts from successful prior runs. Prefer these when the current request matches:\n- When the request is like "How do I size a box?": Use width and height.')
+			expect(initialContext).not.toContain('Use width and height.')
 		} finally {
 			nextMessageSpy.mockRestore()
 		}
@@ -877,7 +987,7 @@ describe('CodeAgent API queries and initial prompt', () => {
 			expect(initialContext).not.toContain('Call ask_api with exactly one parameter: { questions: string[] }.')
 			expect(initialContext).not.toContain('Source language:')
 			expect(initialContext).toContain('This agent writes JavaScript only. Call write_code with exactly: { code: string }.')
-			expect(initialContext).toContain('Do not guess APIs or schema fields.')
+			expect(initialContext).not.toContain('use explore_api before editing code')
 			expect(initialContext).toContain('Current sandbox globals entries:')
 			expect(initialContext).not.toContain('Sandbox API brief:')
 			expect(initialContext).not.toContain('"keys"')

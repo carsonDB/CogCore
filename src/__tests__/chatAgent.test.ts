@@ -90,7 +90,7 @@ function createTestCog(provider: Provider = new TestProvider()): CogCore {
 			provider,
 			roles: {
 				chat: { provider: provider.id, model: 'test-chat' },
-				execute: { provider: provider.id, model: 'test-execute' },
+				worker: { provider: provider.id, model: 'test-worker' },
 				text: { provider: provider.id, model: 'test-text' },
 			},
 		},
@@ -121,7 +121,7 @@ describe('ChatAgent.addTool', () => {
 				provider,
 				roles: {
 					chat: 'test-chat',
-					execute: 'test-execute',
+					worker: 'test-worker',
 					text: 'test-text',
 				},
 			},
@@ -143,10 +143,10 @@ describe('ChatAgent.addTool', () => {
 						provider: provider.id,
 						model: 'test-chat',
 					},
-					execute: {
+					worker: {
 						provider: provider.id,
-						model: 'test-execute',
-						transport: { baseUrl: '/execute-ai' },
+						model: 'test-worker',
+						transport: { baseUrl: '/worker-ai' },
 					},
 					text: {
 						provider: 'text-route',
@@ -158,11 +158,69 @@ describe('ChatAgent.addTool', () => {
 
 		expect(snapshot.provider).toBe(provider)
 		expect(snapshot.models.chat).toMatchObject({ provider: provider.id, model: 'test-chat' })
-		expect(snapshot.models.execute).toMatchObject({ provider: provider.id, model: 'test-execute' })
+		expect(snapshot.models.worker).toMatchObject({ provider: provider.id, model: 'test-worker' })
 		expect(snapshot.models.text).toMatchObject({ provider: 'text-route', model: 'test-text' })
 		expect(snapshot.transports.chat).toMatchObject({ baseUrl: '/ai', active: 'chat' })
-		expect(snapshot.transports.execute).toMatchObject({ baseUrl: '/execute-ai', active: 'execute' })
+		expect(snapshot.transports.worker).toMatchObject({ baseUrl: '/worker-ai', active: 'worker' })
 		expect(snapshot.transports.text).toMatchObject({ baseUrl: '/ai', active: 'text' })
+	})
+
+	it('requires only chat and resolves optional roles through ordered fallbacks', () => {
+		const provider = new TestProvider()
+		expect(() => createCogCore({
+			llm: {
+				provider,
+				roles: {},
+			},
+		} as any)).toThrow('requires the "chat" LLM role')
+
+		const cog = createCogCore({
+			llm: {
+				provider,
+				roles: {
+					chat: { provider: provider.id, model: 'chat-only' },
+				},
+			},
+		})
+
+		expect(cog.hasRole('chat')).toBe(true)
+		expect(cog.hasRole('worker')).toBe(false)
+		expect(cog.resolveLLM(['code', 'worker', 'chat']).model).toBe('chat-only')
+		expect(new WorkerAgent({ cog }).llm.model).toBe('chat-only')
+	})
+
+	it('supports application-defined roles and custom worker fallback chains', () => {
+		const provider = new TestProvider()
+		const cog = createCogCore({
+			llm: {
+				provider,
+				roles: {
+					chat: { provider: provider.id, model: 'chat-model' },
+					reviewer: {
+						provider: provider.id,
+						model: 'review-model',
+						label: 'Reviewer',
+						description: 'Checks application-specific output.',
+					},
+				},
+			},
+		})
+		const preferred = new WorkerAgent({
+			cog,
+			llm: cog.resolveLLM(['reviewer', 'worker', 'chat']),
+		})
+		const fallback = new WorkerAgent({
+			cog,
+			llm: cog.resolveLLM(['missing-role', 'chat']),
+		})
+
+		expect(cog.getRole('reviewer')).toMatchObject({
+			role: 'reviewer',
+			label: 'Reviewer',
+			model: 'review-model',
+		})
+		expect(preferred.llm.model).toBe('review-model')
+		expect(fallback.llm.model).toBe('chat-model')
 	})
 
 	it('keeps two cog instances independent in one process', () => {
@@ -173,7 +231,7 @@ describe('ChatAgent.addTool', () => {
 				provider: providerA,
 				roles: {
 					chat: { provider: providerA.id, model: 'chat-a' },
-					execute: { provider: providerA.id, model: 'execute-a' },
+					worker: { provider: providerA.id, model: 'worker-a' },
 					text: { provider: providerA.id, model: 'text-a' },
 				},
 			},
@@ -183,20 +241,20 @@ describe('ChatAgent.addTool', () => {
 				provider: providerB,
 				roles: {
 					chat: { provider: providerB.id, model: 'chat-b' },
-					execute: { provider: providerB.id, model: 'execute-b' },
+					worker: { provider: providerB.id, model: 'worker-b' },
 					text: { provider: providerB.id, model: 'text-b' },
 				},
 			},
 		})
 
-		expect(first.llm('execute').model).toBe('execute-a')
-		expect(second.llm('execute').model).toBe('execute-b')
+		expect(first.resolveLLM('worker').model).toBe('worker-a')
+		expect(second.resolveLLM('worker').model).toBe('worker-b')
 		expect(first.provider).toBe(providerA)
 		expect(second.provider).toBe(providerB)
 	})
 
-	it('requires cog for role-based agent creation unless an explicit llm is supplied', () => {
-		expect(() => new ChatAgent({ persistence: false })).toThrow('createCogCore(config)')
+	it('requires a resolved or explicit llm when no cog runtime is supplied', () => {
+		expect(() => new ChatAgent({ persistence: false })).toThrow('cog.resolveLLM')
 		expect(() => new WorkerAgent({
 			llm: new LLM('explicit-model'),
 			persistence: false,
@@ -471,6 +529,23 @@ describe('ChatAgent.addTool', () => {
 		expect(payload.forUser).toBe('second')
 	})
 
+	it('includes the resolved llm in debug message logs', () => {
+		const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+		const agent = new ChatAgent({
+			cog: createTestCog(),
+			persistence: false,
+			debug: true,
+		})
+		const messages = [{ role: 'user' as const, instruction: 'hello' }]
+
+		agent.setMessages(messages)
+
+		expect(logSpy).toHaveBeenCalledWith(
+			'[ChatAgent] {test-chat}',
+			messages,
+		)
+	})
+
 	it('adds attached asset names into user context when sending a message with images', async () => {
 		const agent = new ChatAgent({
 			cog: createTestCog(),
@@ -568,6 +643,74 @@ describe('ChatAgent.addTool', () => {
 		})
 	})
 
+	it('keeps stop idle when the transcript ends with stale assistant tool calls', () => {
+		const agent = new ChatAgent({
+			cog: createTestCog(),
+			persistence: false,
+		})
+		agent.setMessages([
+			{ role: 'user', instruction: 'edit the svg' },
+			{
+				role: 'assistant',
+				content: '',
+				toolCalls: [{
+					id: 'call-stale',
+					type: 'function',
+					function: {
+						name: 'work_with_selected_svg',
+						arguments: '{}',
+					},
+				}],
+			},
+		])
+
+		expect(agent.state.status).toBe('tool_calls')
+
+		agent.stop()
+
+		expect(agent.state.status).toBe('idle')
+	})
+
+	it('hydrates persisted chats without dangling assistant tool-call turns', () => {
+		const storage = new Map<string, string>()
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => storage.get(key) ?? null,
+			setItem: (key: string, value: string) => {
+				storage.set(key, value)
+			},
+			removeItem: (key: string) => {
+				storage.delete(key)
+			},
+		})
+		localStorage.setItem('stale-chat', JSON.stringify({
+			messages: [
+				{ role: 'user', instruction: 'edit the svg' },
+				{
+					role: 'assistant',
+					content: '',
+					toolCalls: [{
+						id: 'call-stale',
+						type: 'function',
+						function: {
+							name: 'work_with_selected_svg',
+							arguments: '{}',
+						},
+					}],
+				},
+			],
+			assetUploadUrlsByName: {},
+		}))
+
+		const agent = new ChatAgent({
+			cog: createTestCog(),
+			namespace: 'stale-chat',
+			persistence: true,
+		})
+
+		expect(agent.state.status).toBe('idle')
+		expect(agent.messages).toEqual([{ role: 'user', instruction: 'edit the svg' }])
+	})
+
 	it('uses local CogCore embedding config for semantic skill search', async () => {
 		await addAgentSkillItems({
 			items: [{
@@ -598,7 +741,7 @@ describe('ChatAgent.addTool', () => {
 				provider: new TestProvider(),
 				roles: {
 					chat: { provider: 'test-provider', model: 'test-chat' },
-					execute: { provider: 'test-provider', model: 'test-execute' },
+					worker: { provider: 'test-provider', model: 'test-worker' },
 					text: { provider: 'test-provider', model: 'test-text' },
 				},
 			},

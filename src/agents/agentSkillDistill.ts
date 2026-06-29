@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import type { ChatMessage } from './chatTypes.js'
-import type { AgentSkillDraft, AgentSkillEvidenceKind, AgentSkillMode, AgentSkillMutation } from './agentSkillStore.js'
+import type { AgentSkillDraft, AgentSkillEvidenceKind, AgentSkillItem, AgentSkillMode, AgentSkillMutation } from './agentSkillStore.js'
 import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 export type AgentSkillDistillInput = {
@@ -12,6 +12,7 @@ export type AgentSkillDistillInput = {
 	messages: ChatMessage[]
 	finalResponse?: unknown
 	evidenceKind: AgentSkillEvidenceKind
+	relatedSkills?: Array<Pick<AgentSkillItem, 'query' | 'skill'>>
 }
 
 const MAX_TRACE_ITEMS = 12
@@ -20,7 +21,6 @@ const MAX_TEXT_TOKENS = 175
 export const distilledSkillSchema = z.object({
 	items: z.array(z.object({
 		action: z.enum(['upsert', 'delete']).optional(),
-		id: z.string().trim().min(1).optional(),
 		query: z.string().trim().min(1),
 		skill: z.string().trim().min(1).optional(),
 		reason: z.string().trim().min(1).optional(),
@@ -86,10 +86,13 @@ export function buildSkillDistillPrompt(args: AgentSkillDistillInput): string {
 		'Return at most 5 atomic skill mutations.',
 		'Each query should describe the future request pattern that should retrieve the skill.',
 		'For upsert, each skill should state the fastest verified future action or constraint, not a recap of the whole run.',
-		'For delete, identify a stored skill by id or exact trigger fields when the trace proves it is wrong or harmful.',
+		'For delete, identify a stored skill by its exact query when the trace proves it is wrong or harmful.',
+		'When refining or correcting a related stored skill, use action "upsert" with its exact query instead of adding a differently worded duplicate.',
+		'Preserve the existing query when only the skill value changes. Change the query only when the trigger itself is proven wrong.',
 		'If a stable exact identifier, path, command, or argument was verified, preserve it so future runs can skip broad lookup.',
 		'Keep one trigger and one behavior per item. Do not merge unrelated lessons.',
 		'Only upsert skills directly supported by successful tool results or the final successful path.',
+		'Do not infer reusable behavior from unsuccessful attempts or unsupported observations.',
 		'Use delete only for stale or contradicted skills directly implicated by the run.',
 		'Do not copy task-specific content, long code, failed guesses, or incidental object names.',
 		`Agent type: ${args.agentType}`,
@@ -98,6 +101,9 @@ export function buildSkillDistillPrompt(args: AgentSkillDistillInput): string {
 		`Evidence kind: ${args.evidenceKind}`,
 		`Instruction:\n${args.instruction}`,
 		args.finalResponse !== undefined ? `Final response:\n${clipText(args.finalResponse, 500)}` : '',
+		args.relatedSkills?.length
+			? `Related canonical skills loaded for this run:\n${JSON.stringify(args.relatedSkills, null, 2)}`
+			: '',
 		`Trace:\n${JSON.stringify(serializeTrace(args.messages), null, 2)}`,
 	].filter(Boolean).join('\n\n')
 }
@@ -110,7 +116,6 @@ export function normalizeDistilledSkillMutation(
 	if (action === 'delete') {
 		return {
 			action: 'delete',
-			id: item.id,
 			agentType: args.agentType,
 			entryPoint: args.entryPoint,
 			mode: args.mode,

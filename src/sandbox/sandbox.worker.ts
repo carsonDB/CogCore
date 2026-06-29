@@ -45,6 +45,9 @@ export type SandboxAgentLoader = (entryPoint: string) => Promise<SandboxAgentMod
 
 type ConsoleLevel = SandboxWorkerConsoleLog['level']
 const SANDBOX_USER_CODE_FILE = 'sandbox-user-code.js'
+// JavaScript engines report Function-constructor body locations after the
+// implicit `function anonymous(...) {\n` wrapper.
+const FUNCTION_CONSTRUCTOR_LINE_OFFSET = 2
 const MAX_LOG_RENDER_DEPTH = 4
 const MAX_LOG_RENDER_ITEMS = 24
 const MAX_LOG_RENDER_CHARS = 4000
@@ -254,15 +257,15 @@ function normalizeFingerprintText(value: string): string {
 	return value.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()
 }
 
-function buildCodeExcerpt(code: string, line: number): string[] | undefined {
+function buildCodeExcerpt(code: string, lineIndex: number): string[] | undefined {
 	const lines = code.split(/\r\n|\n/)
-	if (line < 1 || line > lines.length) return undefined
-	const start = Math.max(1, line - 2)
-	const end = Math.min(lines.length, line + 2)
+	if (lineIndex < 0 || lineIndex >= lines.length) return undefined
+	const start = Math.max(0, lineIndex - 2)
+	const end = Math.min(lines.length - 1, lineIndex + 2)
 	const excerpt: string[] = []
 	for (let current = start; current <= end; current += 1) {
-		const marker = current === line ? '>' : ' '
-		excerpt.push(`${marker} ${current}| ${lines[current - 1]}`)
+		const marker = current === lineIndex ? '>' : ' '
+		excerpt.push(`${marker} ${current}| ${lines[current]}`)
 	}
 	return excerpt
 }
@@ -301,14 +304,18 @@ export function extractExecutionErrorLocation(args: {
 	for (const pattern of patterns) {
 		const match = stack.match(pattern)
 		if (!match) continue
-		const line = Number(match[1])
-		const column = Number(match[2])
-		if (!Number.isFinite(line) || line <= 0) continue
+		const stackLine = Number(match[1])
+		const stackColumn = Number(match[2])
+		if (!Number.isFinite(stackLine) || stackLine <= 0) continue
+		const lineIndex = Math.max(0, stackLine - FUNCTION_CONSTRUCTOR_LINE_OFFSET - 1)
+		const columnIndex = Number.isFinite(stackColumn) && stackColumn > 0
+			? stackColumn - 1
+			: undefined
 		return {
 			fileName,
-			line,
-			column: Number.isFinite(column) && column > 0 ? column : undefined,
-			excerpt: typeof args.code === 'string' ? buildCodeExcerpt(args.code, line) : undefined,
+			lineIndex,
+			columnIndex,
+			excerpt: typeof args.code === 'string' ? buildCodeExcerpt(args.code, lineIndex) : undefined,
 		}
 	}
 	return undefined
@@ -340,8 +347,8 @@ export function buildExecutionErrorDetails(args: {
 			error.name || 'Error',
 			message,
 			location?.fileName ?? '',
-			location?.line ?? '',
-			location?.column ?? '',
+			location?.lineIndex ?? '',
+			location?.columnIndex ?? '',
 		].join('|')),
 	}
 }

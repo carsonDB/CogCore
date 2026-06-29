@@ -44,10 +44,11 @@ function withOnlineTransport(transport: LLMTransportConfig | undefined, model: M
 function createResearchLLM(args: ResearchAgentConfig): LLM | undefined {
 	if (args.llm) return args.llm
 	if (!args.cog) return undefined
-	const model = toOnlineModel(args.cog.getRole('execute').model)
+	const resolved = args.cog.resolveLLM(['research', 'worker', 'chat'])
+	const model = toOnlineModel(resolved.model)
 	return new LLM(model, '', {
 		provider: args.cog.provider,
-		transport: withOnlineTransport(args.cog.getRoleTransport('execute'), model),
+		transport: withOnlineTransport(resolved.transportConfig, model),
 	})
 }
 

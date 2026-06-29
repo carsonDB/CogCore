@@ -146,13 +146,31 @@ async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
     })
 }
 
+const RETRYABLE_LLM_STATUSES = [429, 500, 502, 503, 504]
+const MAX_LLM_RETRY_ATTEMPTS = 3
+
+async function createLlmHttpError(response: Response): Promise<Error> {
+    let details = ''
+    try {
+        const text = await response.clone().text()
+        details = text.trim().slice(0, 1200)
+    } catch {
+        details = ''
+    }
+    const suffix = details ? `: ${details}` : ''
+    return new Error(`LLM request failed after retries with HTTP ${response.status} ${response.statusText}${suffix}`)
+}
+
 async function fetchWithRetry(url: string, options?: RequestInit, retryCount = 0): Promise<Response> {
     if (options?.signal?.aborted) throw createAbortError()
     const response = await fetch(url, options)
-    if (![429, 500, 502, 503, 504].includes(response.status)) return response
+    if (!RETRYABLE_LLM_STATUSES.includes(response.status)) return response
+    if (retryCount >= MAX_LLM_RETRY_ATTEMPTS) {
+        throw await createLlmHttpError(response)
+    }
 
     const waitTime = Math.min(1000 * Math.pow(2, retryCount), 60000)
-    console.warn(`LLM request returned ${response.status}; retrying in ${waitTime / 1000}s.`)
+    console.warn(`LLM request returned ${response.status}; retrying in ${waitTime / 1000}s (${retryCount + 1}/${MAX_LLM_RETRY_ATTEMPTS}).`)
     await waitWithAbort(waitTime, options?.signal ?? undefined)
     return await fetchWithRetry(url, options, retryCount + 1)
 }
@@ -827,7 +845,7 @@ function resolveLLMConstructorInput(modelOrRole: MODEL_NAME | AgentModelRole, op
     options: LLMBaseOptions
 } {
     if (!isAgentModelRole(modelOrRole)) return { model: modelOrRole, options }
-    throw new Error(`LLM role "${modelOrRole}" cannot be resolved globally. Create a local runtime with createCogCore(config) and use cog.llm("${modelOrRole}").`)
+    throw new Error(`LLM role "${modelOrRole}" cannot be resolved globally. Create a local runtime with createCogCore(config) and use cog.resolveLLM("${modelOrRole}").`)
 }
 
 abstract class LLMBase<T> {

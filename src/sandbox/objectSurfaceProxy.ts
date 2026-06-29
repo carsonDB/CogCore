@@ -4,25 +4,27 @@ type ObjectSurfaceProxyState = {
 	cache: WeakMap<object, unknown>
 }
 
-function formatVisibleKeys(target: object, max = 12): string | undefined {
-	const keys = Reflect.ownKeys(target)
-		.filter((key): key is string => typeof key === 'string')
-		.sort()
-	if (keys.length === 0) return undefined
-	const visible = keys.slice(0, max)
-	const suffix = keys.length > max ? `, ... (+${keys.length - max} more)` : ''
-	return `${visible.join(', ')}${suffix}`
+function formatPropertyNames(target: object, max = 24): string {
+	const names = new Set<string>()
+	let current: object | null = target
+	while (current && current !== Object.prototype && current !== Function.prototype) {
+		for (const key of Reflect.ownKeys(current)) {
+			if (typeof key === 'string') names.add(key)
+		}
+		current = Object.getPrototypeOf(current)
+	}
+	const sorted = [...names].sort()
+	const visible = sorted.slice(0, max)
+	const suffix = sorted.length > max ? `, ... (+${sorted.length - max} more)` : ''
+	return visible.length > 0 ? `${visible.join(', ')}${suffix}` : '(none)'
 }
 
 function unknownPropertyError(position: string, prop: string, target: object): Error {
 	const runtimeType = String((target as { constructor?: { name?: string } }).constructor?.name ?? '').trim() || 'Object'
-	const ownKeys = formatVisibleKeys(target)
-	const hasRuntimeOwnProperty = Object.prototype.hasOwnProperty.call(target, prop)
 	return new Error([
 		`${position}.${prop}: Unknown property`,
 		`Runtime type: ${runtimeType}`,
-		ownKeys ? `Runtime own keys: ${ownKeys}` : '',
-		hasRuntimeOwnProperty ? `Diagnostic: "${prop}" exists on the runtime object but is blocked by the object surface proxy.` : '',
+		`Available property names: ${formatPropertyNames(target)}`,
 	].filter(Boolean).join('\n'))
 }
 
@@ -52,6 +54,12 @@ function wrapObjectSurfaceValue<T>(value: T, position: string, state: ObjectSurf
 				throw unknownPropertyError(position, prop, currentTarget)
 			}
 			return wrapObjectSurfaceValue(raw, `${position}.${prop}`, state)
+		},
+		set(currentTarget, prop, value, receiver) {
+			if (typeof prop === 'string' && !Reflect.has(currentTarget, prop)) {
+				throw unknownPropertyError(position, prop, currentTarget)
+			}
+			return Reflect.set(currentTarget, prop, value, receiver)
 		},
 	})
 

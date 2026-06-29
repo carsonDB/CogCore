@@ -141,6 +141,13 @@ function mergeRecallContext(context: string | undefined, recallNotes: string | u
 	return `${recallContext}\n\n${normalizedContext}`
 }
 
+function removeDanglingAssistantToolCall(messages: ChatMessage[]): ChatMessage[] {
+	const last = messages[messages.length - 1]
+	if (last?.role !== 'assistant') return messages
+	if (!Array.isArray(last.toolCalls) || last.toolCalls.length === 0) return messages
+	return messages.slice(0, -1)
+}
+
 function formatCurrentTimeContext(date = new Date()): string {
 	const pad = (value: number) => String(value).padStart(2, '0')
 	const year = date.getFullYear()
@@ -182,7 +189,7 @@ export class ChatAgent extends AgentBase {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 
 		super({
-			llm: args.llm ?? args.cog?.llm('chat'),
+			llm: args.llm ?? args.cog?.resolveLLM('chat'),
 			cog: args.cog,
 			session: args.session,
 			systemPrompt,
@@ -206,7 +213,7 @@ export class ChatAgent extends AgentBase {
 			})
 			return recallNotes ? { context: mergeRecallContext(undefined, recallNotes), replaceContext: true } : undefined
 		})
-		const loaded = this.backend.loadMessages()
+		const loaded = removeDanglingAssistantToolCall(this.backend.loadMessages())
 		if (loaded.length > 0) {
 			super.setMessages(loaded, { hydrating: true })
 		}

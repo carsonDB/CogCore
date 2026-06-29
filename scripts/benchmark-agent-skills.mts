@@ -34,7 +34,7 @@ const cog = createCogCore({
 		provider: new BenchmarkProvider(),
 		roles: {
 			chat: { provider: 'benchmark', model: 'benchmark' },
-			execute: { provider: 'benchmark', model: 'benchmark' },
+			worker: { provider: 'benchmark', model: 'benchmark' },
 			text: { provider: 'benchmark', model: 'benchmark' },
 		},
 	},

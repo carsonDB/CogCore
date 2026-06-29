@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
 	addAgentSkillItems,
+	applyAgentSkillMutations,
 	clearAgentSkillStore,
 	getAgentSkillStoreSnapshot,
 	initializeAgentSkillStore,
@@ -49,7 +50,7 @@ function createTestCog(args: {
 			provider: new TestProvider(),
 			roles: {
 				chat: { provider: 'test', model: 'chat' },
-				execute: { provider: 'test', model: 'execute' },
+				worker: { provider: 'test', model: 'worker' },
 				text: { provider: 'test', model: 'text' },
 			},
 		},
@@ -101,7 +102,7 @@ describe('IndexedDB agent skill store', () => {
 				provider: first.provider,
 				roles: {
 					chat: first.getRole('chat'),
-					execute: first.getRole('execute'),
+					worker: first.getRole('worker'),
 					text: first.getRole('text'),
 				},
 			},
@@ -133,6 +134,88 @@ describe('IndexedDB agent skill store', () => {
 		const snapshot = await getAgentSkillStoreSnapshot(cog)
 		expect(snapshot.maxItems).toBe(10)
 		expect(snapshot.count).toBe(9)
+	})
+
+	it('updates an existing canonical skill by id without adding a duplicate', async () => {
+		const cog = createTestCog()
+		const [saved] = await addAgentSkillItems({
+			cog,
+			items: [{
+				agentType: 'code-agent',
+				entryPoint: 'workspace',
+				mode: 'write',
+				query: 'set shape outline',
+				skill: 'Use the original outline workflow.',
+			}],
+		})
+
+		await applyAgentSkillMutations({
+			cog,
+			mutations: [{
+				action: 'upsert',
+				id: saved!.id,
+				item: {
+					agentType: 'code-agent',
+					entryPoint: 'workspace',
+					mode: 'write',
+					query: 'set shape outline',
+					skill: 'Use shape.stroke with the verified color and width fields.',
+				},
+			}],
+		})
+
+		const items = await listAgentSkillItems(cog)
+		expect(items).toHaveLength(1)
+		expect(items[0]).toMatchObject({
+			id: saved!.id,
+			query: 'set shape outline',
+			skill: 'Use shape.stroke with the verified color and width fields.',
+		})
+	})
+
+	it('updates and deletes canonical skills by scoped query without exposing the internal id', async () => {
+		const cog = createTestCog()
+		await addAgentSkillItems({
+			cog,
+			items: [{
+				agentType: 'code-agent',
+				entryPoint: 'workspace',
+				mode: 'write',
+				query: 'set shape outline',
+				skill: 'Use the original outline workflow.',
+			}],
+		})
+
+		await applyAgentSkillMutations({
+			cog,
+			mutations: [{
+				action: 'upsert',
+				item: {
+					agentType: 'code-agent',
+					entryPoint: 'workspace',
+					mode: 'write',
+					query: 'set shape outline',
+					skill: 'Use shape.stroke with the verified color and width fields.',
+				},
+			}],
+		})
+
+		expect(await listAgentSkillItems(cog)).toHaveLength(1)
+		expect((await listAgentSkillItems(cog))[0]?.skill)
+			.toBe('Use shape.stroke with the verified color and width fields.')
+
+		await applyAgentSkillMutations({
+			cog,
+			mutations: [{
+				action: 'delete',
+				agentType: 'code-agent',
+				entryPoint: 'workspace',
+				mode: 'write',
+				query: 'set shape outline',
+			}],
+		})
+
+		expect(await listAgentSkillItems(cog)).toEqual([])
 	})
 
 	it('uses exact and fuzzy search before semantic fallback', async () => {

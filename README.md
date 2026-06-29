@@ -28,7 +28,7 @@ Install:
 npm install cog-core
 ```
 
-Create a local CogCore runtime, instantiate a chat agent, and add the context and tools supplied by your application. Different roles can use different models, so user chat, execution, and lightweight text work can each optimize for the job:
+Create a local CogCore runtime, instantiate a chat agent, and add the context and tools supplied by your application. Only `chat` is required. Optional and application-defined roles let specialized agents use different models:
 
 ```ts
 import {
@@ -44,7 +44,8 @@ const cog = createCogCore({
 		provider: new OpenRouterProvider({ apiKey: process.env.OPENROUTER_API_KEY }),
 		roles: {
 			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
-			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			worker: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			code: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
 	},
@@ -108,6 +109,8 @@ For a complete walkthrough with the built-in `Chatbox`, custom chat UI integrati
 
 For a backend-free package smoke test, see [the minimal demo](examples/minimal-demo). It uses a tiny fake provider, so it does not require provider credentials.
 
+For a larger open-source example, see [Cog SVG Editor](https://github.com/carsonDB/cog-svg-editor). It demonstrates a host app exposing a semantic SVG API to CogCore so the agent edits through validated drawing operations rather than raw SVG/XML.
+
 ## Overall Structure
 
 CogCore is usually used as a small runtime inside a larger application:
@@ -166,16 +169,35 @@ You can also create your own worker agents for product-specific jobs, such as a 
 CogCore separates LLM usage into role names so one product can use a hybrid model setup:
 
 - `chat` for user-facing conversation, intent understanding, planning, and top-level coordination.
-- `execute` for delegated worker tasks, code generation, multimodal reasoning, and verified action.
+- `worker` for general delegated agent tasks.
+- `code` for code generation, API-aware automation, and implementation-heavy work.
 - `text` for lighter text operations such as retrieval, summarization, and skill distillation.
 
-You can use the same model for every role at first, but CogCore is designed to specialize later as cost, latency, and quality requirements become clearer.
+`chat` is the only required role; all other roles are optional. Built-in agents resolve ordered fallbacks, so `CodeAgent` uses `code`, then `worker`, then `chat`, while a normal `WorkerAgent` uses `worker`, then `chat`. CogCore also accepts application-defined role names:
+
+```ts
+const cog = createCogCore({
+	llm: {
+		roles: {
+			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
+			reviewer: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+		},
+	},
+})
+
+const reviewer = new WorkerAgent({
+	cog,
+	llm: cog.resolveLLM(['reviewer', 'worker', 'chat']),
+})
+```
+
+`resolveLLM(...)` is the single role-resolution API for both CogCore agents and application-defined agents. It accepts one role or an ordered fallback list and returns the configured `LLM`.
 
 ### Agents
 
 `ChatAgent` is the usual root agent for an application chat experience. `WorkerAgent` instances are smaller roles used for focused internal tasks. Built-in workers cover common needs, and application teams can configure workers directly or add reusable agent subclasses for product-specific workflows.
 
-Agents can mix model roles: the root chat can reason with the `chat` model, delegated workers can run with `execute`, and supporting summarization or recall can use `text`. This lets one agent system balance rich conversation with reliable action and cheap background processing.
+Agents can mix model roles: the root chat uses `chat`, delegated workers prefer `worker`, code automation prefers `code`, and supporting summarization or recall prefers `text`. Missing optional roles fall back toward `chat`.
 
 Public composition APIs include:
 

@@ -3,10 +3,29 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
 import { buildSchemaCoverageProbe } from '../validation/schemaCoverage.js'
-import { parseSchemaWithPosition } from '../validation/validationErrors.js'
+import { buildValidationError, parseSchemaWithPosition } from '../validation/validationErrors.js'
 import { createSchemaProxy } from '../validation/zodSchemaProxy.js'
 
 describe('schema validation guardrails', () => {
+	it('builds validation errors with default and custom labels', () => {
+		const defaultError = buildValidationError('args.size', 'Expected number', { size: 'large' })
+
+		expect(defaultError.message).toContain('Parameter validation failed at args.size.')
+		expect(defaultError.message).toContain('1. args.size: Expected number')
+		expect(defaultError.message).toContain('"size":"large"')
+
+		const customError = buildValidationError(
+			'payload.title',
+			'Required',
+			{ title: '' },
+			'Tool input rejected',
+		)
+
+		expect(customError.message).toContain('Tool input rejected at payload.title.')
+		expect(customError.message).toContain('1. payload.title: Required')
+		expect(customError.message).toContain('"title":""')
+	})
+
 	it('accepts valid nested values and rejects unknown keys with exact positions', () => {
 		const schema = z.object({
 			items: z.array(z.object({ id: z.number().int() }).strict()),
@@ -40,6 +59,23 @@ describe('schema validation guardrails', () => {
 		expect(() => {
 			delete value.items[0].label
 		}).not.toThrow()
+	})
+
+	it('reports available names for unknown object reads and writes', () => {
+		const schema = z.object({
+			id: z.number(),
+			label: z.string(),
+		}).strict()
+		const value = createSchemaProxy(schema, { id: 1, label: 'one' }, 'input', undefined, {
+			rejectUnknownPropertyReads: true,
+		})
+
+		expect(() => (value as typeof value & { missing?: unknown }).missing).toThrow(
+			/input\.missing: Unknown property[\s\S]*Available property names: id, label/,
+		)
+		expect(() => {
+			;(value as typeof value & { missing?: unknown }).missing = true
+		}).toThrow(/input\.missing: Unknown property[\s\S]*Available property names: id, label/)
 	})
 
 	it('covers records, tuples, empty arrays, and boolean branches', async () => {

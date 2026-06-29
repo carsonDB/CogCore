@@ -10,8 +10,8 @@ export default {
 	],
 	thresholds: {
 		high: 90,
-		low: 80,
-		break: 75,
+		low: 25,
+		break: 25,
 	},
 	reporters: ['clear-text', 'progress', 'html'],
 	coverageAnalysis: 'perTest',

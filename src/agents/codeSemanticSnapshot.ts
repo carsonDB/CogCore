@@ -3,13 +3,13 @@ import { countEstimatedTokens, truncateTextToTokenLimit } from './tokenUtils.js'
 
 export type CodeSemanticDiagnostic = {
 	message: string
-	line: number
-	column: number
+	lineIndex: number
+	columnIndex: number
 }
 
 export type CodeSemanticFunctionSummary = {
 	name: string
-	line: number
+	lineIndex: number
 	async: boolean
 	params: string[]
 	signature: string
@@ -17,7 +17,7 @@ export type CodeSemanticFunctionSummary = {
 
 export type CodeSemanticVariableSummary = {
 	name: string
-	line: number
+	lineIndex: number
 	declarationKind: 'const' | 'let' | 'var'
 	initializerKind?: string
 	objectMembers?: string[]
@@ -25,20 +25,20 @@ export type CodeSemanticVariableSummary = {
 
 export type CodeSemanticClassMethodSummary = {
 	name: string
-	line: number
+	lineIndex: number
 	async: boolean
 	kind: 'method' | 'get' | 'set'
 }
 
 export type CodeSemanticClassSummary = {
 	name: string
-	line: number
+	lineIndex: number
 	methods: CodeSemanticClassMethodSummary[]
 }
 
 export type CodeSemanticExportSummary = {
 	name: string
-	line: number
+	lineIndex: number
 	kind: string
 	summary?: string
 	objectMembers?: string[]
@@ -52,8 +52,8 @@ export type CodeSemanticSnapshot = {
 	exports: CodeSemanticExportSummary[]
 }
 
-function getLine(sourceFile: ts.SourceFile, node: ts.Node): number {
-	return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
+function getLineIndex(sourceFile: ts.SourceFile, node: ts.Node): number {
+	return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line
 }
 
 function trimText(text: string, maxTokens = 40): string {
@@ -156,8 +156,8 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 		const pos = sourceFile.getLineAndCharacterOfPosition(start)
 		return {
 			message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
-			line: pos.line + 1,
-			column: pos.character + 1,
+			lineIndex: pos.line,
+			columnIndex: pos.character,
 		}
 	})
 
@@ -165,7 +165,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 		if (ts.isFunctionDeclaration(statement) && statement.name) {
 			functions.push({
 				name: statement.name.text,
-				line: getLine(sourceFile, statement),
+				lineIndex: getLineIndex(sourceFile, statement),
 				async: hasModifier(statement, ts.SyntaxKind.AsyncKeyword),
 				params: getParamNames(sourceFile, statement.parameters),
 				signature: buildFunctionSignature(sourceFile, statement.name.text, statement),
@@ -179,7 +179,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 				if (!ts.isIdentifier(declaration.name)) continue
 				const summary: CodeSemanticVariableSummary = {
 					name: declaration.name.text,
-					line: getLine(sourceFile, declaration),
+					lineIndex: getLineIndex(sourceFile, declaration),
 					declarationKind,
 				}
 				if (declaration.initializer) {
@@ -190,7 +190,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 					if (ts.isArrowFunction(declaration.initializer) || ts.isFunctionExpression(declaration.initializer)) {
 						functions.push({
 							name: declaration.name.text,
-							line: getLine(sourceFile, declaration),
+							lineIndex: getLineIndex(sourceFile, declaration),
 							async: hasModifier(declaration.initializer, ts.SyntaxKind.AsyncKeyword),
 							params: getParamNames(sourceFile, declaration.initializer.parameters),
 							signature: buildFunctionSignature(sourceFile, declaration.name.text, declaration.initializer),
@@ -209,14 +209,14 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 				if (!(ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member))) continue
 				methods.push({
 					name: trimText(getNodeText(sourceFile, member.name), 48),
-					line: getLine(sourceFile, member),
+					lineIndex: getLineIndex(sourceFile, member),
 					async: Boolean(ts.isMethodDeclaration(member) && hasModifier(member, ts.SyntaxKind.AsyncKeyword)),
 					kind: ts.isGetAccessorDeclaration(member) ? 'get' : ts.isSetAccessorDeclaration(member) ? 'set' : 'method',
 				})
 			}
 			classes.push({
 				name: statement.name.text,
-				line: getLine(sourceFile, statement),
+				lineIndex: getLineIndex(sourceFile, statement),
 				methods,
 			})
 			continue
@@ -226,7 +226,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 			const expressionSummary = summarizeExpression(sourceFile, statement.expression)
 			exports.push({
 				name: 'default',
-				line: getLine(sourceFile, statement),
+				lineIndex: getLineIndex(sourceFile, statement),
 				...expressionSummary,
 			})
 			continue
@@ -236,7 +236,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 			if (ts.isFunctionDeclaration(statement) && statement.name) {
 				exports.push({
 					name: statement.name.text,
-					line: getLine(sourceFile, statement),
+					lineIndex: getLineIndex(sourceFile, statement),
 					kind: 'function',
 					summary: buildFunctionSignature(sourceFile, statement.name.text, statement),
 				})
@@ -245,7 +245,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 			if (ts.isClassDeclaration(statement) && statement.name) {
 				exports.push({
 					name: statement.name.text,
-					line: getLine(sourceFile, statement),
+					lineIndex: getLineIndex(sourceFile, statement),
 					kind: 'class',
 					summary: statement.name.text,
 				})
@@ -256,7 +256,7 @@ export function buildCodeSemanticSnapshot(code?: string): CodeSemanticSnapshot |
 					if (!ts.isIdentifier(declaration.name)) continue
 					exports.push({
 						name: declaration.name.text,
-						line: getLine(sourceFile, declaration),
+						lineIndex: getLineIndex(sourceFile, declaration),
 						kind: 'variable',
 						summary: declaration.name.text,
 						objectMembers: declaration.initializer && ts.isObjectLiteralExpression(declaration.initializer)

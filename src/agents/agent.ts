@@ -160,7 +160,7 @@ function createAgentNamespace(className: string): string {
 }
 
 function requireConfiguredLLM(agentName: string): never {
-	throw new Error(`${agentName} requires either an explicit llm or a local CogCore runtime. Create one with createCogCore(config) and pass it as { cog }.`)
+	throw new Error(`${agentName} requires an explicit llm. Use cog.resolveLLM([...roles]) when selecting from a CogCore runtime.`)
 }
 
 export class AgentMessageStore {
@@ -1338,7 +1338,7 @@ export class AgentBase {
 		const systemPrompt = typeof args.systemPrompt === 'string' ? args.systemPrompt : ''
 		this.cog = args.cog
 		this.session = args.session ?? new AgentSession({ backend })
-		this.llm = args.llm ?? args.cog?.llm('execute') ?? requireConfiguredLLM(debugLabel || 'Agent')
+		this.llm = args.llm ?? requireConfiguredLLM(debugLabel || 'Agent')
 		this.llm.systemPrompt = systemPrompt
 		this.#budget = new AgentBudgetManager(resolveAgentBudgetConfig({
 			maxToolCalling: maxToolCalling,
@@ -1448,7 +1448,7 @@ export class AgentBase {
 		if (this.#lastDebugMessagesRef === this.messages) return
 		this.#lastDebugMessagesRef = this.messages
 		const debugMessages = this.getDebugMessages()
-		console.log(`[${this.#debugLabel}] messages`, debugMessages)
+		console.log(`[${this.#debugLabel}] {${this.llm.model}}`, debugMessages)
 		const faultResultCount = debugMessages.filter((message) => isFaultResultMessage(message)).length
 		if (faultResultCount >= DEBUG_FAULT_RESULT_THRESHOLD && faultResultCount !== this.#lastHighFaultResultCount) {
 			console.error(`[${this.#debugLabel}] debug messages reached high fault result count`, {
@@ -2439,7 +2439,7 @@ export class AgentBase {
 		this.subAgents.stopAllTracked()
 		this.close()
 		this.#resetRuntimeState({ status: 'idle', clearToolCallingApproval: true })
-		this.setMessages(this.messages, { syncLLM: false })
+		this.setMessages(this.messages, { syncLLM: false, hydrating: true })
 	}
 
 	static normalizeActorName(name: string | undefined, fallback?: string): string {

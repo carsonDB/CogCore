@@ -22,17 +22,22 @@ export type AgentSkillLoadInput = {
 	limit?: number
 }
 
-const skillAgentReturnSchema = z.object({
-	items: distilledSkillSchema.shape.items.optional(),
-}).passthrough()
+const skillAgentReturnSchema = z.union([
+	z.object({
+		queries: z.array(z.string().trim().min(1)).max(24),
+	}).strict(),
+	z.object({
+		items: distilledSkillSchema.shape.items.optional(),
+	}).passthrough(),
+])
 
 type SkillAgentReturnValue = z.infer<typeof skillAgentReturnSchema>
 
 const SKILL_AGENT_SYSTEM_PROMPT = [
 	'You are SkillAgent, a strict helper for reusable agent skills.',
 	'For distill tasks, return compact skill mutations and zero items when there is no reusable store change.',
-	'For load tasks, call search_skill with one or more atomic semantic queries, then return a concise summary string.',
-	'Keep summaries concise, factual, and directly usable as initial context.',
+	'For load tasks, call search_skill with one or more atomic semantic queries, then return only stored queries selected from those search results.',
+	'Never rewrite, summarize, combine, infer, or invent skill content during loading.',
 ].join('\n')
 
 function normalizeText(value: unknown): string {
@@ -54,6 +59,19 @@ function uniqueTexts(values: unknown[], limit: number): string[] {
 	return out
 }
 
+function uniqueExactQueries(values: unknown[], limit: number): string[] {
+	const out: string[] = []
+	const seen = new Set<string>()
+	for (const value of values) {
+		const key = normalizeText(value)
+		if (!key || seen.has(key)) continue
+		seen.add(key)
+		out.push(key)
+		if (out.length >= limit) break
+	}
+	return out
+}
+
 function buildSkillLoadPrompt(args: {
 	instruction: string
 	limit: number
@@ -63,10 +81,9 @@ function buildSkillLoadPrompt(args: {
 		'First call search_skill with 1-6 short queries. Split hybrid requests into separate semantic queries.',
 		'Keep exact API names, object names, modes, paths, commands, and error phrases when present.',
 		`Each query returns up to ${args.limit} related stored skills.`,
-		'Then return only a concise summary string. Ignore candidates that do not help the request.',
-		'Use this format when at least one candidate is useful, and return an empty string if none are useful:',
-		'Learned shortcuts from successful prior runs. Prefer these when the current request matches:',
-		'- ...',
+		`Then select at most ${args.limit} useful candidates by returning: {"queries":["exact stored query", "..."]}.`,
+		'Every query must be copied exactly from a search_skill result. Return {"queries":[]} when none are useful.',
+		'Do not return skill prose. Do not summarize, merge, infer, correct, or extend candidate content.',
 		`Request:\n${args.instruction}`,
 	].join('\n\n')
 }
@@ -79,10 +96,12 @@ export class SkillAgent extends WorkerAgent {
 		includeAgentTypes?: string[]
 		limit: number
 	}
+	#loadCandidates = new Map<string, AgentSkillItem>()
+	#loadedItems: AgentSkillItem[] = []
 
 	constructor(args: Pick<AgentConfig, 'cog' | 'session' | 'llm'> = {}) {
 		super({
-			llm: args.llm ?? args.cog?.llm('text'),
+			llm: args.llm ?? args.cog?.resolveLLM(['text', 'worker', 'chat']),
 			cog: args.cog,
 			session: args.session,
 			systemPrompt: SKILL_AGENT_SYSTEM_PROMPT,
@@ -112,7 +131,6 @@ export class SkillAgent extends WorkerAgent {
 						: 'No learned skill candidates found.',
 					forAI: {
 						items: candidates.map((item) => ({
-							id: item.id,
 							agentType: item.agentType,
 							entryPoint: item.entryPoint,
 							mode: item.mode,
@@ -147,6 +165,8 @@ export class SkillAgent extends WorkerAgent {
 		const instruction = normalizeText(args.instruction)
 		if (!instruction) return undefined
 
+		this.#loadCandidates.clear()
+		this.#loadedItems = []
 		const limit = Math.max(1, Math.min(8, Math.floor(Number(args.limit ?? 4))))
 		this.#loadContext = {
 			entryPoint: args.entryPoint,
@@ -157,8 +177,9 @@ export class SkillAgent extends WorkerAgent {
 		}
 		if (!this.hasModelRuntime()) {
 			const candidates = await this.searchSkillQueries([instruction])
+			this.#loadedItems = candidates.slice(0, limit)
 			this.#loadContext = undefined
-			return this.formatCandidateFallback(candidates)
+			return this.formatCanonicalItems(this.#loadedItems)
 		}
 		try {
 			this.clear()
@@ -170,14 +191,25 @@ export class SkillAgent extends WorkerAgent {
 				limit,
 			}
 			await this.sendInstruction(buildSkillLoadPrompt({ instruction, limit }))
-			const summary = normalizeText(this.getReturnedValue<unknown>())
-			return summary || undefined
+			const response = this.getReturnedValue<unknown>()
+			const queries = response && typeof response === 'object' && !Array.isArray(response)
+				? uniqueExactQueries(Array.isArray((response as { queries?: unknown }).queries) ? (response as { queries: unknown[] }).queries : [], limit)
+				: []
+			this.#loadedItems = queries
+				.map((query) => this.#loadCandidates.get(query))
+				.filter((item): item is AgentSkillItem => !!item)
+			return this.formatCanonicalItems(this.#loadedItems)
 		} catch {
 			const candidates = await this.searchSkillQueries([instruction])
-			return this.formatCandidateFallback(candidates)
+			this.#loadedItems = candidates.slice(0, limit)
+			return this.formatCanonicalItems(this.#loadedItems)
 		} finally {
 			this.#loadContext = undefined
 		}
+	}
+
+	getLoadedItems(): AgentSkillItem[] {
+		return this.#loadedItems.map((item) => ({ ...item }))
 	}
 
 	private hasModelRuntime(): boolean {
@@ -205,17 +237,24 @@ export class SkillAgent extends WorkerAgent {
 			})
 			for (const item of matches) {
 				if (!byId.has(item.id)) byId.set(item.id, item)
+				if (!this.#loadCandidates.has(item.query)) this.#loadCandidates.set(item.query, item)
 			}
 		}
+		const totalLimit = Math.min(24, Math.max(limit, limit * points.length))
 		return [...byId.values()]
-			.sort((left, right) => right.updatedAt - left.updatedAt)
-			.slice(0, limit)
+			.slice(0, totalLimit)
 	}
 
-	private formatCandidateFallback(candidates: AgentSkillItem[]): string | undefined {
-		const lines = candidates.map((item) => `- When the request is like "${item.query}": ${item.skill}`)
+	private formatCanonicalItems(items: AgentSkillItem[]): string | undefined {
+		const lines = items.map((item) => `- ${JSON.stringify({
+			query: item.query,
+			skill: item.skill,
+		})}`)
 		return lines.length > 0
-			? ['Learned shortcuts from successful prior runs. Prefer these when the current request matches:', ...lines].join('\n')
+			? [
+				'Canonical learned skills selected for this request. Values are stored verbatim; use the query for later update or deletion:',
+				...lines,
+			].join('\n')
 			: undefined
 	}
 }

@@ -46,8 +46,10 @@ export type SandboxWorkerExecutionPhase =
 
 export type SandboxWorkerExecutionLocation = {
 	fileName?: string
-	line: number
-	column?: number
+	/** Zero-based line index in the authored user code. */
+	lineIndex: number
+	/** Zero-based column index in the authored user code. */
+	columnIndex?: number
 	excerpt?: string[]
 }
 

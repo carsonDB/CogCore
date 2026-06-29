@@ -31,8 +31,7 @@ const cog = createCogCore({
 		transport: { baseUrl: '/ai' },
 		roles: {
 			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
-			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
-			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			worker: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
 	},
 })
@@ -112,13 +111,13 @@ Use initial context for workspace metadata, the initial selection, or other stat
 
 CogCore separates model generation, retrieval embeddings, and media services. There is intentionally no default app AI service endpoint inside the package.
 
-- Role: what the model is used for, such as `chat`, `execute`, or `text`.
+- Role: what the model is used for, such as `chat`, `worker`, `code`, `text`, or an application-defined name.
 - Provider: the code object that performs model requests for a provider protocol.
 - Transport: routing configuration, including relay URL, active model, request credential, and metadata.
 - Embedding: retrieval configuration or callback used by `Retrieval` and related search helpers.
 - Media: optional callbacks used by media-capable agents.
 
-Most applications use one provider instance, one relay endpoint, and three role models:
+Only `chat` is required. Add optional roles when a task benefits from a specialized model:
 
 ```ts
 const cog = createCogCore({
@@ -127,8 +126,10 @@ const cog = createCogCore({
 		transport: { baseUrl: '/ai', apiKey },
 		roles: {
 			chat: { provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' },
-			execute: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			worker: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			code: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 			text: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
+			reviewer: { provider: 'openrouter', model: 'openai/gpt-5.4-mini' },
 		},
 	},
 	embedding: {
@@ -159,10 +160,14 @@ const cog = createCogCore({
 		provider: new CompanyProvider({ apiKey }),
 		transport: { baseUrl: '/ai' },
 		roles: {
-			chat: 'company-large-chat',
-			execute: {
+			chat: {
+				provider: 'company-chat-route',
+				model: 'company-large-chat',
+			},
+			code: {
+				provider: 'company-code-route',
 				model: 'company-code-execute',
-				transport: { baseUrl: '/ai/execute' },
+				transport: { baseUrl: '/ai/code' },
 			},
 			text: {
 				provider: 'company-fast-route',
@@ -189,7 +194,14 @@ const cog = createCogCore({
 
 Provider support currently centers on `OpenRouterProvider`, direct OpenRouter requests, and OpenRouter-compatible relay requests. Host applications own credential handling, relay policy, authorization, billing, and model selection. The provider boundary is intentionally small so additional providers can be added without changing agent, worker, tool, retrieval, or code-execution APIs.
 
-Agent constructors accept a local `cog` runtime and an optional `LLM` instance through `llm`. In the common path, pass `cog` and omit `llm`: `ChatAgent` uses the runtime `chat` role, `WorkerAgent` and `CodeAgent` use `execute`, and internal text helpers use `text`. Pass `new LLM(model, systemPrompt, options)` only when a host needs a bespoke instance.
+Agent constructors accept a local `cog` runtime and an optional `LLM` instance through `llm`. In the common path, pass `cog` and omit `llm`. Built-in agents use ordered fallback chains:
+
+- `ChatAgent`: `chat`.
+- `WorkerAgent`: `worker` -> `chat`.
+- `CodeAgent`: `code` -> `worker` -> `chat`.
+- Text helpers such as `ApiAgent`, `RecallAgent`, and `SkillAgent`: `text` -> `worker` -> `chat`.
+
+The runtime exposes this behavior through one method: `cog.resolveLLM(['code', 'worker', 'chat'])`. It returns the configured `LLM`; `cog.getRole('name')` remains the strict metadata lookup when fallback is not wanted. Pass `new LLM(model, systemPrompt, options)` only when a host needs a bespoke instance.
 
 ### Optional: Bootstrap learned skills
 
@@ -350,6 +362,7 @@ import { z } from 'zod'
 
 const outlineWorker = new WorkerAgent({
 	cog,
+	llm: cog.resolveLLM(['outline', 'worker', 'chat']),
 	systemPrompt: 'Create concise product outlines. Always call return.',
 })
 
@@ -376,6 +389,8 @@ outlineWorker.onReturn({
 const result = await outlineWorker.sendInstruction('Draft an outline for the 0.3 release.')
 console.log(result.response)
 ```
+
+`resolveLLM` is also the extension point for product-specific workers: configure an `outline`, `reviewer`, or other custom role in `createCogCore`, then resolve it first and finish the fallback list with required `chat`.
 
 The usual hierarchy is:
 

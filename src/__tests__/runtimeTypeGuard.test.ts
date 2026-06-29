@@ -100,13 +100,33 @@ describe('runtime type guard declaration matrix', () => {
 
 		expect(root.items[0].id).toBe(1)
 		expect(root.lookup.first.id).toBe(1)
-		expect(() => (root.items[0] as { missing?: unknown }).missing).toThrow(/Unknown property/)
+		expect(() => (root.items[0] as { missing?: unknown }).missing).toThrow(
+			/Available property names: id/,
+		)
+		expect(() => {
+			;(root.items[0] as { missing?: unknown }).missing = true
+		}).toThrow(/Available property names: id/)
 		expect(() => {
 			root.items[0].id = 'bad' as never
 		}).toThrow(/Expected finite number/)
 		expect(() => {
 			root.lookup.second = { id: 'bad' as never }
 		}).toThrow(/Expected finite number/)
+	})
+
+	it('does not advertise blocked runtime-only keys as usable API properties', () => {
+		const root = guardedRoot()
+		Object.defineProperty(root.items[0], 'runtimeOnly', {
+			value: 'internal',
+			configurable: true,
+		})
+
+		expect(() => (root.items[0] as { runtimeOnly?: unknown }).runtimeOnly).toThrow(
+			/Available property names: id/,
+		)
+		expect(() => (root.items[0] as { runtimeOnly?: unknown }).runtimeOnly).not.toThrow(
+			/Runtime own keys/,
+		)
 	})
 
 	it('validates property writes and required-property deletion', () => {
@@ -157,7 +177,7 @@ describe('runtime type guard declaration matrix', () => {
 		const root = guardedRoot()
 
 		expect(() => (root.child as typeof root.child & { missing: unknown }).missing).toThrow(
-			/Runtime type: Object[\s\S]*Known properties: move, value/,
+			/Runtime type: Object[\s\S]*Available property names: move, value/,
 		)
 	})
 })

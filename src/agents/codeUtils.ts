@@ -187,6 +187,7 @@ function applyContextHunkByContent(args: { original: string; hunk: string }): st
 		if (best.matched === oldLines.length) return null
 		const mismatchIndex = best.matched
 		return {
+			sourceLineIndex: best.start + mismatchIndex,
 			expected: oldLines[mismatchIndex] ?? '',
 			actual: originalLines[best.start + mismatchIndex] ?? '',
 		}
@@ -283,7 +284,13 @@ function applyContextHunkByContent(args: { original: string; hunk: string }): st
 	const mismatch = locateMismatch(args.original.replace(/\r\n/g, '\n').split('\n'), strict.oldLines, eqExact)
 	if (mismatch) {
 		throw new Error(
-			`Old context almost matched but diverged. Expected: "${toHunkPreview(mismatch.expected)}". Actual: "${toHunkPreview(mismatch.actual)}".`
+			[
+				`Old context almost matched but diverged at source line index ${mismatch.sourceLineIndex} (0-based).`,
+				`Submitted old line: "${toHunkPreview(mismatch.expected)}".`,
+				`Current source line: "${toHunkPreview(mismatch.actual)}".`,
+				'Hunk repair: copy the current source line exactly after a space (context) or "-" (removal), and put replacement text after "+".',
+				'Format example: "@@\\n exact context\\n-current source line\\n+replacement line".',
+			].join(' ')
 		)
 	}
 

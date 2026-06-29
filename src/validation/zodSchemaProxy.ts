@@ -1,7 +1,13 @@
 import { z } from 'zod'
 
 import { parseSchemaWithPosition } from './validationErrors.js'
-import { isRecordValue, resolveChildSchema } from './schemaUtils.js'
+import {
+	getObjectShape,
+	getSchemaTypeName,
+	isRecordValue,
+	resolveChildSchema,
+	resolveEffectiveSchema,
+} from './schemaUtils.js'
 
 type SchemaProxyState = {
 	cache: WeakMap<object, Map<z.ZodTypeAny, unknown>>
@@ -23,6 +29,20 @@ function shouldAllowUnknownPropertyRead(target: object, prop: string): boolean {
 	if (typeof target === 'function' && prop in Function.prototype) return true
 	if (prop in Object.prototype) return true
 	return false
+}
+
+function formatAvailablePropertyNames(schema: z.ZodTypeAny, container: unknown): string {
+	const effectiveSchema = resolveEffectiveSchema(schema, container)
+	if (getSchemaTypeName(effectiveSchema) !== 'ZodObject') return '(none)'
+	const names = Object.keys(getObjectShape(effectiveSchema)).sort()
+	return names.length > 0 ? names.join(', ') : '(none)'
+}
+
+function unknownPropertyError(schema: z.ZodTypeAny, container: unknown, position: string, prop: string): Error {
+	return new Error([
+		`${position}.${prop}: Unknown property`,
+		`Available property names: ${formatAvailablePropertyNames(schema, container)}`,
+	].join('\n'))
 }
 
 function cloneWithProperty(target: object, prop: PropertyKey, value: unknown): object {
@@ -69,12 +89,16 @@ function wrapSchemaValue<T>(schema: z.ZodTypeAny, value: T, position: string, st
 				if (!state.rejectUnknownPropertyReads || shouldAllowUnknownPropertyRead(currentTarget, prop) || prop in currentTarget) {
 					return raw
 				}
-				throw new Error(`${position}.${prop}: Unknown property`)
+				throw unknownPropertyError(schema, currentTarget, position, prop)
 			}
 			return wrapSchemaValue(childSchema, raw, `${position}.${prop}`, state)
 		},
 		set(currentTarget, prop, nextValue, receiver) {
 			if (typeof prop === 'string') {
+				const effectiveSchema = resolveEffectiveSchema(schema, currentTarget)
+				if (getSchemaTypeName(effectiveSchema) === 'ZodObject' && !resolveChildSchema(schema, currentTarget, prop)) {
+					throw unknownPropertyError(schema, currentTarget, position, prop)
+				}
 				const candidate = cloneWithProperty(currentTarget, prop, nextValue)
 				parseSchemaWithPosition(schema, candidate, position, state.errorLabel)
 			}

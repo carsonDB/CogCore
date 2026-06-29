@@ -79,7 +79,7 @@ export class WorkerAgent extends AgentBase {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 		super({
 			...args,
-			llm: args.llm ?? args.cog?.llm('execute'),
+			llm: args.llm ?? args.cog?.resolveLLM(['worker', 'chat']),
 			systemPrompt,
 			persistence: args.persistence ?? false,
 		})

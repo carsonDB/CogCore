@@ -127,14 +127,10 @@ function unknownPropertyError(args: {
 		...(args.prototypeSpec?.properties.keys() ?? []),
 		...(args.prototypeSpec?.methods.keys() ?? []),
 	])
-	const ownKeys = formatUnknownPropertyKeyList(Reflect.ownKeys(args.target).filter((key): key is string => typeof key === 'string'))
-	const hasRuntimeOwnProperty = Object.prototype.hasOwnProperty.call(args.target, args.prop)
 	return new Error([
 		`${args.path}.${args.prop}: Unknown property`,
 		`Runtime type: ${runtimeType}`,
-		declaredKeys ? `Known properties: ${declaredKeys}` : '',
-		ownKeys ? `Runtime own keys: ${ownKeys}` : '',
-		hasRuntimeOwnProperty ? `Diagnostic: "${args.prop}" exists on the runtime object but is not declared in the allowed API surface.` : '',
+		declaredKeys ? `Available property names: ${declaredKeys}` : 'Available property names: (none)',
 	].filter(Boolean).join('\n'))
 }
 

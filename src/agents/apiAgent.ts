@@ -816,7 +816,7 @@ export class ApiAgent extends WorkerAgent {
 		const systemPrompt = args.systemPrompt ?? buildApiAgentSystemPrompt({})
 
 		super({
-			llm: args.llm ?? args.cog?.llm('text'),
+			llm: args.llm ?? args.cog?.resolveLLM(['text', 'worker', 'chat']),
 			cog: args.cog,
 			session: args.session,
 			systemPrompt,

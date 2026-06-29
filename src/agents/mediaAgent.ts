@@ -158,7 +158,7 @@ export class MediaAgent extends WorkerAgent {
 		].filter((text): text is string => typeof text === 'string' && text.trim().length > 0).join('\n\n')
 
 		super({
-			llm: args.llm ?? args.cog?.llm('execute'),
+			llm: args.llm ?? args.cog?.resolveLLM(['media', 'worker', 'chat']),
 			cog: args.cog,
 			session: args.session,
 			systemPrompt,

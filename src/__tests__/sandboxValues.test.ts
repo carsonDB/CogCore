@@ -47,8 +47,11 @@ describe('createObjectSurfaceProxy', () => {
 
 		expect(proxied.items.map((item) => item.value)).toEqual([1])
 		expect(() => (proxied.items[0] as { missing?: number }).missing).toThrow(
-			/state\.items\.0\.missing: Unknown property/,
+			/state\.items\.0\.missing: Unknown property[\s\S]*Available property names: value/,
 		)
+		expect(() => {
+			;(proxied.items[0] as { missing?: number }).missing = 2
+		}).toThrow(/state\.items\.0\.missing: Unknown property[\s\S]*Available property names: value/)
 	})
 
 	it('returns a stable proxy for circular object graphs', () => {

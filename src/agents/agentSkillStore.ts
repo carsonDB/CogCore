@@ -23,7 +23,7 @@ export type AgentSkillItem = {
 export type AgentSkillDraft = Omit<AgentSkillItem, 'id' | 'createdAt' | 'updatedAt'>
 
 export type AgentSkillMutation =
-	| { action: 'upsert'; item: AgentSkillDraft }
+	| { action: 'upsert'; id?: string; item: AgentSkillDraft }
 	| {
 		action: 'delete'
 		id?: string
@@ -420,7 +420,12 @@ export async function applyAgentSkillMutations(args: { mutations: AgentSkillMuta
 		const normalized = normalizeDraft(mutation.item)
 		if (!normalized) continue
 		const triggerKey = buildTriggerKey(normalized)
-		const existing = runtime.items.get(triggerKey)
+		const existingById = mutation.id ? runtime.items.get(mutation.id) : undefined
+		const existing = existingById ?? runtime.items.get(triggerKey)
+		if (existingById && existingById.triggerKey !== triggerKey) {
+			runtime.items.delete(existingById.triggerKey)
+			deleted.push(existingById)
+		}
 		const nextItem = toStoredItem({
 			id: triggerKey,
 			createdAt: existing?.createdAt ?? now,
